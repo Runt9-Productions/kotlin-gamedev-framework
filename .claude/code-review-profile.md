@@ -128,7 +128,7 @@ Each fails with no compile error, exception or log line. The knowledge base note
 
 | Doc | Must change when |
 |---|---|
-| `CLAUDE.md` | a mechanism in "Core mechanics", a knowledge base entry point, or the release and consumption steps in "Working here" change |
+| `CLAUDE.md` | a mechanism in "Traps that fail silently", a knowledge base entry point, the steps in "Release and consumption", the rules in "Build, test and verify", or a measured kotlin-lsp fact in "Code navigation" change |
 | `.claude/reference/README.md` | a knowledge base note is added, renamed or removed, or a local convention changes |
 | each note under `.claude/reference/domains/` | the behavior it states changes in a file its `sources:` lists; the validator's `--stale-in` names them |
 | `.claude/development-profile.md` | branching, building, testing, CI, review or release works differently |
@@ -140,8 +140,9 @@ Each fails with no compile error, exception or log line. The knowledge base note
 
 | Copy | Source | Kept in step by |
 |---|---|---|
-| the one-line hazards in `CLAUDE.md`, "Core mechanics" | the knowledge base notes that state them | hand |
-| the entry-point list in `CLAUDE.md`, "The knowledge base" | the entry-point table in `.claude/reference/README.md` | hand |
+| the one-line hazards in `CLAUDE.md`, "Traps that fail silently" | the knowledge base notes that state them | hand |
+| the area table in `CLAUDE.md`, "Where to read first" | the entry-point table in `.claude/reference/README.md` | hand |
+| the rules in `CLAUDE.md`, "Build, test and verify" | `.claude/development-profile.md`, section 6 | hand |
 | a `# vX` comment beside a pinned action | the SHA it annotates | Dependabot |
 | `TestAsyncFactory`'s KDoc saying `AsyncFactory` is the sole caller of `newSingleThreadAsyncContext` | the callers in `core/src/main/` | hand |
 
@@ -154,7 +155,7 @@ Each fails with no compile error, exception or log line. The knowledge base note
 - A new property on a `@Serializable` persisted type brings a default.
 - A behavior change in a file a knowledge base note lists under `sources:` brings that note's update and a new
   `verified:` date.
-- A new knowledge base note brings a row in `.claude/reference/README.md` and a line in `CLAUDE.md`'s entry points.
+- A new knowledge base note brings a row in `.claude/reference/README.md` and a row in the area table of `CLAUDE.md`'s "Where to read first".
 
 ## Test-quality traps
 
