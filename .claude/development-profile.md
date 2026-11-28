@@ -37,8 +37,8 @@ paths and names no consuming project.
 ## 3. Worktree and working directory
 
 - Never work in the main checkout. A consuming project's local composite build (`-PuseLocalKgdfw=true`, `CLAUDE.md`,
-  "Working here") compiles kgdfw from it, so a branch switch or an edit there changes what that consumer builds. Each
-  change gets a worktree beside it:
+  "Release and consumption") compiles kgdfw from it, so a branch switch or an edit there changes what that consumer
+  builds. Each change gets a worktree beside it:
   `git worktree add ../kotlin-gamedev-framework-wt/<slug> -b claude/<slug> bot/master`, then
   `git branch --unset-upstream` in it, since branching from `bot/master` makes `master` the upstream.
 - The repository has no `.worktreeinclude` and no `worktree.*` settings, so Claude Code's defaults apply to built-in
@@ -70,7 +70,7 @@ paths and names no consuming project.
 - Comment sweep: `develop:comment-sweeper`.
 - Ramp-up: not measured.
 - Every brief that writes code adds:
-  - read the knowledge base note covering the area first (`CLAUDE.md`, "The knowledge base"), and the
+  - read the knowledge base note covering the area first (`CLAUDE.md`, "Where to read first"), and the
     `kotlin-style` skill;
   - a change to published code bumps `version` in `gradle.properties` (section 2);
   - nothing names a consuming project, in code, comments, tests, notes or commit messages.

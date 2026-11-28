@@ -50,8 +50,8 @@ shaped to `framework-api-shape`; which thread code runs on, and deadlock, to `co
 ## How far to read
 
 For a suspected missing idempotence guard, find the callers with the language server's `findReferences` at the
-function's declaration, which tells you whether anything can reach it twice. Not `incomingCalls`, which has been
-measured on the Kotlin language server to drop callers in test code. A function with one caller on one path is not
+function's declaration, which tells you whether anything can reach it twice. Not `incomingCalls`, which lists
+callers rather than call sites. A function with one caller on one path is not
 a finding, and you cannot tell without looking. Framework entry points are also called by consumers outside this
 repository, so a public `show`, `load` or `start` is reachable twice whatever the callers here show.
 

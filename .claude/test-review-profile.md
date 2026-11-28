@@ -9,8 +9,8 @@ Facts about this repository's tests that `/test-review` and its `test-review:tes
 ## Test kinds
 
 Both kinds are Kotest specs run through Gradle. Run each module's task in its own invocation with `--rerun`: in a
-multi-task invocation `--rerun` forces only the last task, and the others print a cached `TEST-SUMMARY` line that
-reads exactly like a fresh one.
+multi-task invocation `--rerun` forces only the task it follows, and the others stay UP-TO-DATE, run no tests and
+print no `TEST-SUMMARY` line while the build still succeeds.
 
 | Kind | Files | Helpers | Run | Reading the result |
 |---|---|---|---|---|
