@@ -122,7 +122,7 @@ Each fails with no compile error, exception or log line. The knowledge base note
 | A screen's wire name is its `route`; `of` matches by instance and `forController` by exact class | `api/src/main/kotlin/com/runt9/kgdf/api/observe/ApiScreen.kt` and `ScreenApiController.kt`, `HarnessServer.kt`, `api/src/test/kotlin/com/runt9/kgdf/api/observe/ApiScreenTest.kt` |
 | The published coordinates and the release trigger | `buildSrc/src/main/kotlin/kgdfw-common-plugin.gradle.kts` (`publishing`) and `.github/workflows/publish.yml`, `gradle.properties` |
 | The `version` job's list of published paths | `.github/workflows/pr.yml` and the modules in `settings.gradle.kts` plus `buildSrc` |
-| The `TEST-SUMMARY <task> <result> total= passed= failed= skipped=` line | the listener in `buildSrc/src/main/kotlin/kgdfw-common-plugin.gradle.kts` and `.claude/test-review-profile.md`, `.claude/development-profile.md` (section 6) |
+| The `TEST-SUMMARY <task> <result> total= passed= failed= skipped=` line | the listener in `buildSrc/src/main/kotlin/kgdfw-common-plugin.gradle.kts` and `.claude/test-review-profile.md`, `.claude/development-profile.md` (section 6), `CLAUDE.md` ("Build, test and verify") |
 
 ## Living docs
 
@@ -142,7 +142,7 @@ Each fails with no compile error, exception or log line. The knowledge base note
 |---|---|---|
 | the one-line hazards in `CLAUDE.md`, "Traps that fail silently" | the knowledge base notes that state them | hand |
 | the area table in `CLAUDE.md`, "Where to read first" | the entry-point table in `.claude/reference/README.md` | hand |
-| the rules in `CLAUDE.md`, "Build, test and verify" | `.claude/development-profile.md`, section 6 | hand |
+| the `TEST-SUMMARY` and `--rerun` rules in `CLAUDE.md`, "Build, test and verify" | `.claude/development-profile.md`, section 6 | hand |
 | a `# vX` comment beside a pinned action | the SHA it annotates | Dependabot |
 | `TestAsyncFactory`'s KDoc saying `AsyncFactory` is the sole caller of `newSingleThreadAsyncContext` | the callers in `core/src/main/` | hand |
 
@@ -155,7 +155,8 @@ Each fails with no compile error, exception or log line. The knowledge base note
 - A new property on a `@Serializable` persisted type brings a default.
 - A behavior change in a file a knowledge base note lists under `sources:` brings that note's update and a new
   `verified:` date.
-- A new knowledge base note brings a row in `.claude/reference/README.md` and a row in the area table of `CLAUDE.md`'s "Where to read first".
+- A new knowledge base note brings a row in `.claude/reference/README.md` and a row in the area table of
+  `CLAUDE.md`'s "Where to read first".
 
 ## Test-quality traps
 

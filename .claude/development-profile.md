@@ -37,8 +37,8 @@ paths and names no consuming project.
 ## 3. Worktree and working directory
 
 - Never work in the main checkout. A consuming project's local composite build (`-PuseLocalKgdfw=true`, `CLAUDE.md`,
-  "Release and consumption") compiles kgdfw from it, so a branch switch or an edit there changes what that consumer builds. Each
-  change gets a worktree beside it:
+  "Release and consumption") compiles kgdfw from it, so a branch switch or an edit there changes what that consumer
+  builds. Each change gets a worktree beside it:
   `git worktree add ../kotlin-gamedev-framework-wt/<slug> -b claude/<slug> bot/master`, then
   `git branch --unset-upstream` in it, since branching from `bot/master` makes `master` the upstream.
 - The repository has no `.worktreeinclude` and no `worktree.*` settings, so Claude Code's defaults apply to built-in

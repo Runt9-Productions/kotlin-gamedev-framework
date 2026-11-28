@@ -28,8 +28,10 @@ Read the source or the knowledge base, or ask.
   the source. **A `[fact]` is something read in a source or measured in this run**, never a search result, a design
   doc or memory; a note that breaks this comes out confident, well formatted and false. Load the `reference-kb` skill
   before any knowledge base work; it and `.claude/reference/README.md` hold the format, this repository's
-  conventions and the validator. Search it with the basic-memory MCP server's `search_notes` with
-  `search_all_projects: true`, which matches meaning rather than words.
+  conventions and the validator. Search it with the basic-memory MCP server's `search_notes`, which matches meaning
+  rather than words, with `project` pinned to this repository's knowledge base (`list_memory_projects` names it).
+  Never search all projects from here: a consumer's notes describe its own usage, and their text must not reach this
+  public repository.
 - **How work runs:** `.claude/development-profile.md` (the `develop` skill's settings for this repository),
   `.claude/code-review-profile.md` and `.claude/test-review-profile.md`.
 
@@ -40,10 +42,10 @@ The note to read before each area. Paths are under `.claude/reference/`.
 | Interceptors, hooks, contexts, holders | `domains/interception/overview.md` |
 | EventBus, the named single-thread contexts, `GameStateService` | `domains/event-and-state/overview.md` |
 | `ViewModel.Binding`, `Updatable`, the binding helpers | `domains/view-binding/overview.md` |
-| `rngCounter` and the seeded randomizer | `domains/seeded-randomizer/overview.md` |
+| The seeded randomizer: `rngCounter` must count generator steps, and an intact round-trip proves nothing | `domains/seeded-randomizer/overview.md` |
 | Log calls in hot paths, swapping the sink, capturing output in a test | `domains/logging/overview.md` |
 | The `api` module: controllers, the screen registry, the render-thread hop | `domains/api-harness/overview.md` |
-| Running without a display | `domains/headless/overview.md` |
+| Running without a display: no LibGDX `Application` is not the same as headless | `domains/headless/overview.md` |
 | Publishing, versions, `publishing { }` and the workflows | `domains/build-and-release/overview.md` |
 
 ## Traps that fail silently
@@ -69,7 +71,8 @@ the note named before changing any of them.
   whatever the consumer's `clone()` left shallow. (`domains/event-and-state/overview.md`)
 - **`GameStateService.peek {}` hands its selector the live cache**, not a clone. A mutation inside it lands in the
   cache with no save and no update event, and nothing enforces read-only. (`domains/event-and-state/overview.md`)
-- **`update {}` is synchronous; `updateAsync {}` dispatches to the Service-Thread.** (`domains/event-and-state/overview.md`)
+- **`update {}` is synchronous; `updateAsync {}` dispatches to the Service-Thread.**
+  (`domains/event-and-state/overview.md`)
 - **`ViewModel.Binding.set` returns early when `value == currentValue`**, before notifying anything. A binding set to
   an equal value updates nothing: the same dependency on the consumer's `equals` as `save`.
   (`domains/view-binding/overview.md`)
@@ -112,8 +115,9 @@ by path. A fact that can only be justified by pointing at one downstream reposit
   display.
 - **Read the `TEST-SUMMARY <task> <result> total= passed= failed= skipped=` line for every module** (`:core:test`,
   `:api:test`). Gradle prints counts only on failure, so a green run otherwise says nothing about how much ran.
-- **`--rerun` forces only the LAST task of a multi-task invocation past UP-TO-DATE.** The others print no
-  `TEST-SUMMARY` line, and the build still says BUILD SUCCESSFUL. Put the flag on every task or run one task per
+- **`--rerun` forces only the task it follows past UP-TO-DATE**, so at the end of a multi-task invocation it reaches
+  the last task alone. An UP-TO-DATE test task runs no tests and prints no `TEST-SUMMARY` line, and the build still
+  says BUILD SUCCESSFUL. Put the flag on every task or run one task per
   invocation, and confirm each module printed its own summary.
 - **Read command output, don't just check whether it succeeded.** A test task prints BUILD SUCCESSFUL when it
   discovers zero tests. Read the counts, the assertion text, the rendered test names and the warnings above the
