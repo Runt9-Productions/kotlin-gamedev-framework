@@ -55,8 +55,7 @@ could simply be removed to `simplification`.
 
 For a new or changed public declaration, find its callers with the language server's `findReferences` at the
 declaration, which tells you whether a parameter has one caller and one value (item 5) and whether a mechanism
-already has two kinds of user (item 2). Not `incomingCalls`, which has been measured on the Kotlin language server to
-drop callers in test code. For a new interface, read every implementor (`goToImplementation`) and ask whether each
+already has two kinds of user (item 2). Not `incomingCalls`, which lists callers rather than call sites. For a new interface, read every implementor (`goToImplementation`) and ask whether each
 meets what the interface states or only what its author happened to know.
 
 **Consumers are outside this repository.** A public declaration with no caller here is the normal case, not

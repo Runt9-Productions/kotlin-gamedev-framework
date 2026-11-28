@@ -127,19 +127,22 @@ by path. A fact that can only be justified by pointing at one downstream reposit
 
 ## Code navigation (kotlin-lsp)
 
-Measured against JetBrains kotlin-lsp v263.7084.0 from a consuming project's session whose composite build includes
-this checkout, with a regex search as ground truth; not yet re-measured from a session started here. Re-measure after
-a kotlin-lsp upgrade past that version.
+Measured against JetBrains kotlin-lsp v271.3588.0 from a session started in this repository, with a regex search as
+ground truth. Re-measure after a kotlin-lsp upgrade past that version. kotlin-lsp builds stop starting about 40 days
+after release, so an LSP call that crashes with exit code 7 means the installed build has expired.
 
 - **"Who calls this" is `findReferences` at the declaration.** It was complete on every probe: across modules, into
-  test fixtures, interface usages and `?.` call sites. Its count includes the declaration. At a base-class method it
-  includes calls that dispatch to overrides, so for "who runs this body" check whether each override calls `super`.
-- **`incomingCalls` silently drops every caller in test and test-fixture code**: it found 3 of 11 call sites on one
-  probe. Never use it to count callers.
-- **There is no type-hierarchy operation.** Downward, `goToImplementation` is complete. Upward, including supertypes
+  test fixtures, interface usages, `?.` call sites and KDoc `[links]`. Its count includes the declaration. At a
+  base-class method it includes calls that dispatch to overrides, so for "who runs this body" check whether each
+  override calls `super`.
+- **`incomingCalls` lists callers, not call sites.** It found every caller on every probe, test and test-fixture
+  code included, but count call sites with `findReferences`.
+- **There is no type-hierarchy operation.** Downward, `goToImplementation` is complete and transitive: it lists
+  indirect implementors too. Upward, including supertypes
   in library jars, run `javap -p` on a class file under `<module>/build/classes/kotlin/main/`, or
   `javap -p -cp <jar> <fully.qualified.Name>` for a library hop. It reads the last compile, so build first. Never use
   bytecode for references: inlined `const val`s, `inline fun` call sites and same-class calls do not show up.
-- **Cold start answers short, not empty.** For roughly 45 to 90 seconds after the first call while the Gradle import
-  runs, `findReferences` returns only the declaration ("Found 1 reference") and `hover` returns nothing. A
-  one-reference result in a session's first minute is not an answer; retry.
+- **Cold start answers short, not empty.** For roughly 15 to 90 seconds after the first call, while the Gradle
+  import runs, `findReferences` returns only the declaration ("Found 1 reference"). `hover` may already answer in
+  full, so a working `hover` does not show the import has finished. A one-reference result in a session's first
+  minute or two is not an answer; retry.
