@@ -1,8 +1,13 @@
 package com.runt9.kgdf.ext
 
+import com.badlogic.gdx.math.Vector2
+import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
+import io.kotest.datatest.withData
 import io.kotest.matchers.shouldBe
 import java.util.*
+
+private data class AdjacencyCase(val description: String, val position: Vector2, val orthogonalOnly: Boolean, val withDiagonals: Boolean)
 
 // The format follows the default locale, so every test pins one and the suite reads the same on any machine.
 class MathExtTest : FunSpec({
@@ -65,6 +70,28 @@ class MathExtTest : FunSpec({
             (-0.001).displayDecimal(2, trimTrailingZeros = true) shouldBe "0"
             (-0.0).displayDecimal(2, trimTrailingZeros = true) shouldBe "0"
             (-0.3).displayDecimal(0, trimTrailingZeros = true) shouldBe "0"
+        }
+    }
+
+    context("isAdjacentTo, from (1,1)") {
+        withData(
+            nameFn = { it.description },
+            AdjacencyCase("left", Vector2(0f, 1f), orthogonalOnly = true, withDiagonals = true),
+            AdjacencyCase("right", Vector2(2f, 1f), orthogonalOnly = true, withDiagonals = true),
+            AdjacencyCase("below", Vector2(1f, 0f), orthogonalOnly = true, withDiagonals = true),
+            AdjacencyCase("above", Vector2(1f, 2f), orthogonalOnly = true, withDiagonals = true),
+            AdjacencyCase("below left", Vector2(0f, 0f), orthogonalOnly = false, withDiagonals = true),
+            AdjacencyCase("below right", Vector2(2f, 0f), orthogonalOnly = false, withDiagonals = true),
+            AdjacencyCase("above left", Vector2(0f, 2f), orthogonalOnly = false, withDiagonals = true),
+            AdjacencyCase("above right", Vector2(2f, 2f), orthogonalOnly = false, withDiagonals = true),
+            AdjacencyCase("the same cell", Vector2(1f, 1f), orthogonalOnly = false, withDiagonals = false),
+            AdjacencyCase("two to the right", Vector2(3f, 1f), orthogonalOnly = false, withDiagonals = false),
+            AdjacencyCase("two along the diagonal", Vector2(3f, 3f), orthogonalOnly = false, withDiagonals = false),
+        ) { case ->
+            val origin = Vector2(1f, 1f)
+
+            withClue("by default") { origin.isAdjacentTo(case.position) shouldBe case.orthogonalOnly }
+            withClue("with diagonals") { origin.isAdjacentTo(case.position, includeDiagonals = true) shouldBe case.withDiagonals }
         }
     }
 })
