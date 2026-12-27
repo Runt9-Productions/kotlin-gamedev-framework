@@ -75,4 +75,15 @@ val Vector2.adjacentNodes
         Vector2(x, y + 1)
     )
 
-fun Vector2.isAdjacentTo(position: Vector2) = adjacentNodes.contains(position)
+private val Vector2.diagonalNodes
+    get() = listOf(
+        Vector2(x - 1, y - 1),
+        Vector2(x + 1, y - 1),
+        Vector2(x - 1, y + 1),
+        Vector2(x + 1, y + 1)
+    )
+
+fun Vector2.isAdjacentTo(position: Vector2, includeDiagonals: Boolean = false): Boolean {
+    val neighbors = if (includeDiagonals) adjacentNodes + diagonalNodes else adjacentNodes
+    return neighbors.contains(position)
+}
