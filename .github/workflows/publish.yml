@@ -1,12 +1,11 @@
 name: Publish
 
 # A merge into master releases the version gradle.properties names, unless that version is already tagged (a merge
-# that changed nothing published). The tag is pushed after the publish with the run's own token, and GitHub starts
-# no workflow run for a push made with that token, so the tag trigger below fires only for a tag pushed by hand.
+# that changed nothing published), then tags it. There is no tag trigger: the tag is pushed with a deploy key, which,
+# unlike the run's own token, would start a second run.
 on:
   push:
     branches: [master]
-    tags: ['*.*.*']
 
 # Two merges in quick succession would otherwise both see their version untagged.
 concurrency: publish
@@ -34,13 +33,7 @@ jobs:
             exit 1
           fi
 
-          if [ "$GITHUB_REF_TYPE" = tag ]; then
-            if [ "$FILE_VERSION" != "$GITHUB_REF_NAME" ]; then
-              echo "::error::Tag is $GITHUB_REF_NAME but gradle.properties says $FILE_VERSION. Bump the file, then move the tag onto the new commit."
-              exit 1
-            fi
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-          elif git ls-remote --exit-code --tags origin "refs/tags/$FILE_VERSION" > /dev/null; then
+          if git ls-remote --exit-code --tags origin "refs/tags/$FILE_VERSION" > /dev/null; then
             echo "$FILE_VERSION is already tagged, so this merge releases nothing."
             echo "publish=false" >> "$GITHUB_OUTPUT"
           else
@@ -77,9 +70,9 @@ jobs:
     runs-on: ubuntu-latest
 
     # packages:write is the whole point of publishing from here: the token exists for one run and nothing
-    # write-capable has to sit in a developer's gradle.properties. contents:write pushes the tag.
+    # write-capable has to sit in a developer's gradle.properties.
     permissions:
-      contents: write
+      contents: read
       packages: write
 
     steps:
@@ -101,9 +94,21 @@ jobs:
           # runner already, so only the token needs passing.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      # After the publish, so a failed publish leaves the version untagged and the next merge retries it.
+  # After the publish, so a failed publish leaves the version untagged and the next merge retries it. A job of its own
+  # so the build never runs with the deploy key in reach, and so a failed tag can be re-run without publishing again.
+  tag:
+    needs: [version, publish]
+    runs-on: ubuntu-latest
+
+    steps:
+      # A deploy key because the ruleset on tags lets one through, and cannot let a workflow's own token through.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ssh-key: ${{ secrets.RELEASE_TAG_KEY }}
+
       - name: Tag the release
-        if: github.ref_type == 'branch'
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
-          git tag "${{ needs.version.outputs.version }}"
-          git push origin "refs/tags/${{ needs.version.outputs.version }}"
+          git tag "$VERSION"
+          git push origin "refs/tags/$VERSION"
