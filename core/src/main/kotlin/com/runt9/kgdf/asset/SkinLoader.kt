@@ -2,8 +2,10 @@ package com.runt9.kgdf.asset
 
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.assets.AssetDescriptor
+import com.badlogic.gdx.assets.loaders.TextureLoader
 import com.badlogic.gdx.graphics.Texture
 import com.badlogic.gdx.graphics.g2d.BitmapFont
+import com.badlogic.gdx.graphics.g2d.TextureAtlas.TextureAtlasData
 import com.badlogic.gdx.graphics.g2d.freetype.FreeTypeFontGenerator
 import com.badlogic.gdx.scenes.scene2d.Group
 import com.badlogic.gdx.scenes.scene2d.Stage
@@ -24,6 +26,9 @@ import ktx.style.set
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
+private const val SKIN_FILE = "skin/uiskin.json"
+private const val SKIN_ATLAS = "skin/uiskin.atlas"
+
 class SkinLoader(private val assetStorage: AssetStorage) {
     private val logger = kgdfLogger()
     private lateinit var skin: ParameterAvailableFreeTypeSkin
@@ -32,14 +37,25 @@ class SkinLoader(private val assetStorage: AssetStorage) {
 
     fun initializeSkin() {
         logger.info { "Initializing skin" }
+        // Must come first: loading the skin loads its sheets.
+        keepHiddenColorOfSkinSheets()
         assetStorage.setLoader<Skin> { ParameterAvailableFreeTypeSkinLoader(assetStorage.fileResolver) }
-        skin = assetStorage.loadSync(AssetDescriptor("skin/uiskin.json", Skin::class.java)) as ParameterAvailableFreeTypeSkin
+        skin = assetStorage.loadSync(AssetDescriptor(SKIN_FILE, Skin::class.java)) as ParameterAvailableFreeTypeSkin
         logger.info { "Skin loading complete, loading VisUI" }
         Injector.bindSingleton { skin }
         VisUI.load(skin)
         Scene2DSkin.defaultSkin = VisUI.getSkin()
 
         logger.info { "Skin initialization complete" }
+    }
+
+    /** A skin's sheets are drawn with whatever hidden color they hold, and clearing it would change how the UI looks. */
+    private fun keepHiddenColorOfSkinSheets() {
+        val atlasFile = assetStorage.fileResolver.resolve(SKIN_ATLAS)
+        val atlas = TextureAtlasData(atlasFile, atlasFile.parent(), false)
+        atlas.pages.forEach { page ->
+            assetStorage.setLoader<Texture>(page.textureFile.path()) { TextureLoader(assetStorage.fileResolver) }
+        }
     }
 
     fun regenerateFonts(stage: Stage) {

@@ -1,5 +1,6 @@
 package com.runt9.kgdf.asset
 
+import com.badlogic.gdx.graphics.Texture
 import com.badlogic.gdx.utils.Disposable
 import com.runt9.kgdf.async.AsyncFactory
 import com.runt9.kgdf.inject.Injector
@@ -19,6 +20,7 @@ class AssetConfig(asyncFactory: AsyncFactory) : Disposable {
 
     private fun configureAssetStorage() = AssetStorage(asyncContext = asyncContext).apply {
         registerFreeTypeFontLoaders(replaceDefaultBitmapFontLoader = true)
+        setLoader<Texture> { HiddenColorClearingTextureLoader(fileResolver) }
     }
 
     override fun dispose() {
