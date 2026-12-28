@@ -15,6 +15,10 @@ private const val TRANSPARENT_BLACK = 0
  * store there, and linear filtering blends it into the edges of the image as a haze.
  *
  * Texture data the caller supplies, and compressed formats (ETC1, KTX), load as they are.
+ *
+ * Wrong for an image whose hidden color is meant to be there: premultiplied alpha, edges bled by a texture packer, or
+ * data for a shader. Give such a file libGDX's own loader before it loads:
+ * `assetStorage.setLoader<Texture>(path) { TextureLoader(assetStorage.fileResolver) }`.
  */
 class HiddenColorClearingTextureLoader(resolver: FileHandleResolver) : TextureLoader(resolver) {
     override fun loadAsync(manager: AssetManager, fileName: String, file: FileHandle, parameter: TextureParameter?) {
