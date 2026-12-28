@@ -24,7 +24,7 @@ Reading a run, measured on this repository:
   `passed` plus `failed` is 1.
 - A spec filter that matches no class fails the build with `No tests found for given includes`, after a
   `TEST-SUMMARY ... total=0` line.
-- The whole suite on this branch: `:core:test` total=101, `:api:test` total=5.
+- The whole suite on this branch: `:core:test` total=128, `:api:test` total=5.
 - Parse the result XML with an XML parser. A passing case is a self-closing tag, so a regex over
   `<testcase ...>(.*?)</testcase>` runs into the next case and puts a failure on the wrong test.
 
