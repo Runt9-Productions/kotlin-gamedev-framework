@@ -40,7 +40,7 @@ class HiddenColorClearingTextureLoader(resolver: FileHandleResolver) : TextureLo
     }
 }
 
-internal fun Pixmap.clearHiddenColor() {
+private fun Pixmap.clearHiddenColor() {
     // Under the default blending, drawing a transparent pixel changes nothing.
     blending = Pixmap.Blending.None
 
