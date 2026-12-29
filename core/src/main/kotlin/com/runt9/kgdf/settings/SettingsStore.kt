@@ -3,19 +3,13 @@ package com.runt9.kgdf.settings
 import com.badlogic.gdx.utils.GdxRuntimeException
 import com.runt9.kgdf.game.GameConfig
 import com.runt9.kgdf.log.kgdfLogger
+import com.runt9.kgdf.util.replaceFile
+import com.runt9.kgdf.util.writeFile
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromStream
 import java.io.IOException
-import java.nio.ByteBuffer
-import java.nio.channels.FileChannel
-import java.nio.file.FileSystemException
 import java.nio.file.Files
-import java.nio.file.Path
-import java.nio.file.StandardCopyOption.ATOMIC_MOVE
-import java.nio.file.StandardOpenOption.CREATE
-import java.nio.file.StandardOpenOption.TRUNCATE_EXISTING
-import java.nio.file.StandardOpenOption.WRITE
 
 /**
  * @param recoverySettings used when there is a settings file that cannot be read or decoded. What the player had chosen
@@ -82,7 +76,7 @@ abstract class SettingsStore<T : PlayerSettings>(
         var outcome = "The file could not be copied, so the next save overwrites it."
         try {
             val copy = unusedCopyFile()
-            writeToDisk(copy, content)
+            writeFile(copy, content, forceToDisk = true)
             outcome = "The file was copied to $copy, but the recovery settings could not be saved."
             save(recoverySettings)
             outcome = "The file was copied to $copy and overwritten with the recovery settings."
@@ -106,47 +100,8 @@ abstract class SettingsStore<T : PlayerSettings>(
      */
     fun save(settings: T) {
         val content = json.encodeToString(serializer, settings).encodeToByteArray()
-        settingsDir.toFile().mkdirs()
-        try {
-            write(content)
-        } catch (e: IOException) {
-            throw GdxRuntimeException("Error writing file: $settingsFile", e)
-        }
+        replaceFile(settingsFile, content, forceToDisk = true, logger)
 
         this.settings = settings
-    }
-
-    private fun write(content: ByteArray) {
-        // Replacing a link would leave the file it points at out of date.
-        if (Files.isSymbolicLink(settingsFile)) {
-            Files.write(settingsFile, content)
-            return
-        }
-
-        try {
-            replaceAtomically(content)
-        } catch (e: FileSystemException) {
-            // Only a refused open or move is this type. A full disk fails the write with a plain IOException, and writing in
-            // place then would empty the old file with no room for the new content.
-            logger.warn(e) { "Could not replace $settingsFile, writing it in place" }
-            Files.write(settingsFile, content)
-        }
-    }
-
-    private fun replaceAtomically(content: ByteArray) {
-        val newFile = settingsDir.resolve("$USER_SETTINGS_FILE.tmp")
-        writeToDisk(newFile, content)
-        Files.move(newFile, settingsFile, ATOMIC_MOVE)
-    }
-
-    /** Returns once [content] is on the disk, so that a power loss cannot undo it after the old file has been replaced. */
-    private fun writeToDisk(file: Path, content: ByteArray) {
-        FileChannel.open(file, CREATE, WRITE, TRUNCATE_EXISTING).use {
-            val remaining = ByteBuffer.wrap(content)
-            while (remaining.hasRemaining()) {
-                it.write(remaining)
-            }
-            it.force(true)
-        }
     }
 }
