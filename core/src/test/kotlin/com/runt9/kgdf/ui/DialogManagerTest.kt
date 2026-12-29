@@ -9,7 +9,6 @@ import com.badlogic.gdx.graphics.GL20
 import com.badlogic.gdx.utils.GdxNativesLoader
 import com.badlogic.gdx.utils.viewport.FitViewport
 import com.kotcrab.vis.ui.VisUI
-import com.kotcrab.vis.ui.widget.VisWindow
 import com.runt9.kgdf.asset.SkinLoader
 import com.runt9.kgdf.event.EventBus
 import com.runt9.kgdf.event.enqueueShowDialog
@@ -29,6 +28,7 @@ import com.runt9.kgdf.ui.viewModel.emptyViewModel
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.shouldBe
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.serialization.Serializable
@@ -42,21 +42,37 @@ import java.nio.file.Path
 
 /** Every dialog built, in order. Sent as a request's data, which is how a dialog's constructor receives it. */
 class BuiltDialogs {
-    val dialogs = mutableListOf<DialogController>()
+    val dialogs = mutableListOf<PrimaryDialogController>()
 }
 
 open class PrimaryDialogController(built: BuiltDialogs) : DialogController() {
     override val vm = emptyViewModel()
-    override val view by lazy { EmptyDialogView(this, vm) }
+    override val view: DialogView by lazy { EmptyDialogView(this, vm) }
+    var isDisposed = false
+        private set
 
     init {
         built.dialogs += this
+    }
+
+    override fun dispose() {
+        super.dispose()
+        isDisposed = true
     }
 }
 
 class SubclassedDialogController(built: BuiltDialogs) : PrimaryDialogController(built)
 
-class EmptyDialogView(controller: DialogController, override val vm: ViewModel) : DialogView(controller, "") {
+/** Only the first one built throws, once its view is already on the stage. */
+class FirstShowThrowsDialogController(built: BuiltDialogs) : PrimaryDialogController(built) {
+    override val view: DialogView by lazy {
+        object : EmptyDialogView(this, vm) {
+            override fun init() = check(built.dialogs.size > 1) { "deliberate first show failure" }
+        }
+    }
+}
+
+open class EmptyDialogView(controller: DialogController, override val vm: ViewModel) : DialogView(controller, "") {
     override val widthScale = 0.5f
     override val heightScale = 0.5f
 
@@ -164,19 +180,31 @@ class DialogManagerTest : FunSpec({
         stage.activeDialogs shouldContainExactly listOf(built.dialogs.last())
     }
 
-    test("a dialog whose window closed itself is shown when it is asked for again") {
+    test("a dialog whose window closed itself is disposed, and only a new one is open when it is asked for again") {
         bus.enqueueShowDialog<PrimaryDialogController>(built)
         handleRequests()
-        stage.activeDialogs.single().view.closeOnEscape()
+        val closed = built.dialogs.single()
+        closed.view.closeOnEscape()
         stage.keyDown(Input.Keys.ESCAPE)
-        // The first finishes the fade, and only the one after it removes the window.
-        repeat(2) { stage.act(VisWindow.FADE_TIME) }
+        closed.isDisposed shouldBe true
 
         bus.enqueueShowDialog<PrimaryDialogController>(built)
         handleRequests()
 
         built.dialogs shouldHaveSize 2
-        stage.actors.toList() shouldContainExactly listOf(built.dialogs.last().view)
+        stage.activeDialogs shouldContainExactly listOf(built.dialogs.last())
+    }
+
+    test("a dialog whose first show threw is shown when it is asked for again") {
+        bus.enqueueShowDialog<FirstShowThrowsDialogController>(built)
+        handleRequests()
+        built.dialogs.single().isShown shouldBe false
+
+        bus.enqueueShowDialog<FirstShowThrowsDialogController>(built)
+        handleRequests()
+
+        built.dialogs shouldHaveSize 2
+        built.dialogs.last().isShown shouldBe true
     }
 
     test("an open dialog does not keep one of a related class from being shown") {

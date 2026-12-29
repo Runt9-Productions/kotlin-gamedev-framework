@@ -30,11 +30,12 @@ class DialogManager(private val eventBus: EventBus) : Disposable {
     }
 
     /**
-     * Asks the view, because a dialog whose window closes itself, as a close button does, stays in
-     * [BasicStage.activeDialogs] with [DialogController.isShown] still true.
+     * A show that threw half way leaves its view on the stage without [DialogController.isShown], and a view removed
+     * without its controller leaves [DialogController.isShown] true.
      */
-    private fun BasicStage.isDialogOpen(dialogClass: KClass<out DialogController>) =
-        activeDialogs.any { it::class == dialogClass && it.view.stage != null }
+    private fun BasicStage.isDialogOpen(dialogClass: KClass<out DialogController>) = activeDialogs
+        .filter { it::class == dialogClass }
+        .any { it.isShown && it.view.stage != null }
 
     override fun dispose() {
         eventBus.unregisterHandlers(this)
