@@ -8,17 +8,12 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromStream
 import java.io.FileOutputStream
 import java.io.IOException
-import java.nio.file.FileSystemException
 import java.nio.file.Files
-import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 
-private const val MOVE_ATTEMPTS = 5
-private const val MOVE_RETRY_MILLIS = 50L
-
 /**
- * @param recoverySettings used and saved in place of a file that cannot be read. What the player had chosen is unknown
- * then, so anything they may have opted out of belongs off here.
+ * @param recoverySettings used when there is a settings file that cannot be read or decoded. What the player had chosen
+ * is unknown then, so anything they may have opted out of belongs off here.
  */
 abstract class SettingsStore<T : PlayerSettings>(
     gameConfig: GameConfig,
@@ -36,7 +31,14 @@ abstract class SettingsStore<T : PlayerSettings>(
 
     private lateinit var settings: T
 
-    /** A settings file that cannot be read is renamed, never deleted, and [recoverySettings] take its place. */
+    /**
+     * The first call reads the settings file, or writes one with the default settings if there is none.
+     *
+     * A file that does not decode is copied beside itself, then [recoverySettings] are saved over it if they can be. One
+     * that cannot be read or copied is left alone, and the next [save] overwrites it.
+     *
+     * @throws GdxRuntimeException if there is no settings file and one could not be written.
+     */
     fun get(): T {
         if (!::settings.isInitialized) {
             load()
@@ -51,50 +53,55 @@ abstract class SettingsStore<T : PlayerSettings>(
             return
         }
 
-        settings = try {
-            // Windows cannot rename or replace a file that is still open, so an unclosed stream fails the next save.
-            Files.newInputStream(settingsFile).use { json.decodeFromStream(serializer, it) }
+        // Both failures are logged at ERROR: until the player's own level has been read, nothing milder is logged.
+        val content = try {
+            Files.readAllBytes(settingsFile)
+        } catch (e: IOException) {
+            settings = recoverySettings
+            logger.error(e) { "Could not read $settingsFile, using the recovery settings. The next save overwrites the file." }
+            return
+        }
+
+        try {
+            settings = json.decodeFromStream(serializer, content.inputStream())
         } catch (e: Exception) { // A consumer's field serializer can throw any type on a bad value.
-            replaceUnreadableFile(e)
-            recoverySettings
+            settings = recoverySettings
+            val outcome = replaceUndecodableFile(content, e)
+            logger.error(e) { "Could not decode $settingsFile, using the recovery settings. $outcome" }
         }
     }
 
-    private fun replaceUnreadableFile(cause: Exception) {
-        val keptFile = unusedKeptFile()
+    /** Never throws. A failure is added to [cause], and the returned sentence says how far this got. */
+    private fun replaceUndecodableFile(content: ByteArray, cause: Exception): String {
+        var outcome = "The file could not be copied, so the next save overwrites it."
         try {
-            // Written before the rename: with no settings file at all, the next start would use defaultSettings.
-            val newFile = writeNewFile(recoverySettings, settingsFile)
-            moveAtomically(settingsFile, keptFile)
-            moveAtomically(newFile, settingsFile)
+            val copy = unusedCopyFile()
+            Files.write(copy, content)
+            outcome = "The file was copied to $copy, but the recovery settings could not be saved."
+            save(recoverySettings)
+            outcome = "The file was copied to $copy and overwritten with the recovery settings."
         } catch (e: Exception) {
             cause.addSuppressed(e)
         }
 
-        val outcome = if (Files.exists(keptFile)) {
-            "The file was kept as $keptFile."
-        } else {
-            "The file could not be replaced now, so the next save replaces it."
-        }
-        // ERROR because the player's log level is in the file that failed: until it is read, nothing milder is logged.
-        logger.error(cause) { "Could not read $settingsFile, using the recovery settings. $outcome" }
+        return outcome
     }
 
-    private fun unusedKeptFile() = generateSequence(1) { it + 1 }
+    private fun unusedCopyFile() = generateSequence(1) { it + 1 }
         .map { settingsDir.resolve("$USER_SETTINGS_FILE.unreadable-$it") }
         .first { !Files.exists(it) }
 
     /**
-     * Replaces the settings file whole, so a crash at any point leaves either the old file or the new one.
+     * A crash during a save leaves the old file or the new one whole, except where the file has to be written in place:
+     * when it is a symbolic link, or when replacing it failed. A crash or an error can then leave part of a file.
      *
-     * @throws GdxRuntimeException if the file could not be replaced. The old file and the current settings are kept.
+     * @throws GdxRuntimeException if the file could not be written. [get] still returns the previous settings.
      */
     fun save(settings: T) {
+        val content = json.encodeToString(serializer, settings).encodeToByteArray()
+        settingsDir.toFile().mkdirs()
         try {
-            settingsDir.toFile().mkdirs()
-            val target = settingsFileBehindLink()
-            val newFile = writeNewFile(settings, target)
-            moveAtomically(newFile, target)
+            write(content)
         } catch (e: IOException) {
             throw GdxRuntimeException("Error writing file: $settingsFile", e)
         }
@@ -102,37 +109,28 @@ abstract class SettingsStore<T : PlayerSettings>(
         this.settings = settings
     }
 
-    /** Writes beside [target], because a move is only atomic within one file system. */
-    private fun writeNewFile(settings: T, target: Path): Path {
-        val content = json.encodeToString(serializer, settings).encodeToByteArray()
-        val newFile = target.resolveSibling("$USER_SETTINGS_FILE.tmp")
+    private fun write(content: ByteArray) {
+        // Replacing a link would leave the file it points at out of date.
+        if (Files.isSymbolicLink(settingsFile)) {
+            Files.write(settingsFile, content)
+            return
+        }
+
+        try {
+            replaceAtomically(content)
+        } catch (e: IOException) {
+            logger.warn(e) { "Could not replace $settingsFile, writing it in place" }
+            Files.write(settingsFile, content)
+        }
+    }
+
+    private fun replaceAtomically(content: ByteArray) {
+        val newFile = settingsDir.resolve("$USER_SETTINGS_FILE.tmp")
         FileOutputStream(newFile.toFile()).use {
             it.write(content)
             // Without this, a power loss after the move can leave the new name on a file whose content never reached the disk.
             it.channel.force(true)
         }
-        return newFile
-    }
-
-    /** Moving onto a symbolic link would replace the link and leave the file it points at out of date. */
-    private fun settingsFileBehindLink(): Path {
-        if (!Files.isSymbolicLink(settingsFile)) return settingsFile
-        if (!Files.exists(settingsFile)) return settingsFile
-
-        return settingsFile.toRealPath()
-    }
-
-    /** Retries, because Windows refuses to move a file that a virus scanner has open, and scanners open each new file. */
-    private fun moveAtomically(source: Path, target: Path) {
-        repeat(MOVE_ATTEMPTS - 1) {
-            try {
-                Files.move(source, target, ATOMIC_MOVE)
-                return
-            } catch (_: FileSystemException) {
-                Thread.sleep(MOVE_RETRY_MILLIS)
-            }
-        }
-
-        Files.move(source, target, ATOMIC_MOVE)
+        Files.move(newFile, settingsFile, ATOMIC_MOVE)
     }
 }

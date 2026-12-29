@@ -23,6 +23,7 @@ import java.nio.file.Path
 import kotlin.io.path.createDirectory
 import kotlin.io.path.createLinkPointingTo
 import kotlin.io.path.createSymbolicLinkPointingTo
+import kotlin.io.path.deleteExisting
 import kotlin.io.path.exists
 import kotlin.io.path.isSymbolicLink
 import kotlin.io.path.listDirectoryEntries
@@ -30,7 +31,7 @@ import kotlin.io.path.name
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
-private const val KEPT_FILE = "settings.json.unreadable-1"
+private const val COPY_FILE = "settings.json.unreadable-1"
 private const val NEW_FILE = "settings.json.tmp"
 
 /** Throws [StringIndexOutOfBoundsException], not a serialization exception, on an empty value. */
@@ -56,31 +57,19 @@ private data class TestSettings(
 
 private val recoverySettings = TestSettings(usageData = false)
 
-private class TestSettingsStore(dir: Path) : SettingsStore<TestSettings>(
+private class TestSettingsStore(dir: Path, recovery: TestSettings = recoverySettings) : SettingsStore<TestSettings>(
     GameConfig("Settings Test", gameDataPath = dir),
     TestSettings.serializer(),
     defaultSettings = TestSettings(),
-    recoverySettings = recoverySettings
+    recoverySettings = recovery
 )
 
 private fun Path.fileNames() = listDirectoryEntries().map { it.name }
 
-/** Lets the new file be written but not moved: an existing file in a read-only directory can be written, never renamed. */
-private fun <T> withMovesRefused(dir: Path, block: () -> T): T {
-    dir.resolve(NEW_FILE).writeText("")
-    dir.toFile().setWritable(false)
-
-    return try {
-        block()
-    } finally {
-        dir.toFile().setWritable(true)
-    }
-}
-
 class SettingsStoreTest : FunSpec({
     fun newDir() = tempdir().toPath()
 
-    context("a file that cannot be read is kept under another name and the recovery settings are used") {
+    context("a file that does not decode is copied and the recovery settings are used") {
         withData(
             mapOf(
                 "cut off half way" to """{ "fullscreen": tr""",
@@ -95,32 +84,65 @@ class SettingsStoreTest : FunSpec({
                 TestSettingsStore(dir).get() shouldBe recoverySettings
 
                 logs.entries shouldHaveSize 1
-                logs.entries.single().message shouldContain KEPT_FILE
+                logs.entries.single().message shouldContain COPY_FILE
             }
-            dir.resolve(KEPT_FILE).readText() shouldBe content
+            dir.resolve(COPY_FILE).readText() shouldBe content
         }
     }
 
-    test("the recovery settings are still in use on the start after") {
+    test("the start after a recovery reads the recovery settings from the file, with nothing left to recover") {
         val dir = newDir()
         dir.resolve(USER_SETTINGS_FILE).writeText("not json")
         capturingLogs { TestSettingsStore(dir).get() }
 
-        TestSettingsStore(dir).get() shouldBe recoverySettings
+        capturingLogs(LogLevel.ERROR) { logs ->
+            TestSettingsStore(dir).get() shouldBe recoverySettings
+
+            logs.entries shouldHaveSize 0
+        }
     }
 
-    // With the file gone and nothing in its place, the next start would be a first start on the defaults.
-    test("an unreadable file stays in place when the recovery settings cannot be written") {
+    // A directory cannot be read as a file by any user, on any platform.
+    test("a file whose bytes cannot be read is left alone and the recovery settings are used") {
+        val dir = newDir()
+        dir.resolve(USER_SETTINGS_FILE).createDirectory()
+
+        capturingLogs(LogLevel.ERROR) { logs ->
+            TestSettingsStore(dir).get() shouldBe recoverySettings
+
+            logs.entries shouldHaveSize 1
+        }
+        dir.fileNames() shouldBe listOf(USER_SETTINGS_FILE)
+    }
+
+    test("a file that does not decode and cannot be copied is left alone and the recovery settings are used") {
         val dir = newDir()
         dir.resolve(USER_SETTINGS_FILE).writeText("not json")
-        dir.resolve(NEW_FILE).createDirectory()
+        // A name that looks free and cannot be written: the link points into a directory that does not exist.
+        dir.resolve(COPY_FILE).createSymbolicLinkPointingTo(dir.resolve("missing").resolve("file"))
 
-        capturingLogs { TestSettingsStore(dir).get() } shouldBe recoverySettings
+        capturingLogs(LogLevel.ERROR) { logs ->
+            TestSettingsStore(dir).get() shouldBe recoverySettings
 
+            logs.entries.single().message shouldNotContain COPY_FILE
+        }
         dir.resolve(USER_SETTINGS_FILE).readText() shouldBe "not json"
     }
 
-    test("a second unreadable file does not replace the one already kept") {
+    test("the start goes on when the recovery settings cannot be saved") {
+        val dir = newDir()
+        dir.resolve(USER_SETTINGS_FILE).writeText("not json")
+        // JSON has no NaN, so encoding these settings throws.
+        val unsavable = TestSettings(uiScale = Float.NaN)
+
+        capturingLogs(LogLevel.ERROR) { logs ->
+            TestSettingsStore(dir, recovery = unsavable).get() shouldBe unsavable
+
+            logs.entries.single().message shouldContain "could not be saved"
+        }
+    }
+
+    test("a second file that does not decode does not replace the first copy") {
         val dir = newDir()
         listOf("first", "second").forEach { content ->
             dir.resolve(USER_SETTINGS_FILE).writeText(content)
@@ -130,21 +152,6 @@ class SettingsStoreTest : FunSpec({
         dir.listDirectoryEntries("*unreadable*").map { it.readText() } shouldContainExactlyInAnyOrder listOf("first", "second")
     }
 
-    test("an unreadable file that cannot be renamed stays where it is and the recovery settings are used") {
-        val dir = newDir()
-        val file = dir.resolve(USER_SETTINGS_FILE)
-        file.writeText("not json")
-
-        capturingLogs(LogLevel.ERROR) { logs ->
-            withMovesRefused(dir) { TestSettingsStore(dir).get() } shouldBe recoverySettings
-
-            logs.entries shouldHaveSize 1
-            logs.entries.single().message shouldNotContain KEPT_FILE
-        }
-        dir.fileNames() shouldContainExactlyInAnyOrder listOf(USER_SETTINGS_FILE, NEW_FILE)
-        file.readText() shouldBe "not json"
-    }
-
     test("a key the settings no longer have is ignored, and the rest of the file is still read") {
         val dir = newDir()
         dir.resolve(USER_SETTINGS_FILE).writeText("""{ "removedKey": 1, "uiScale": 2.0 }""")
@@ -152,19 +159,28 @@ class SettingsStoreTest : FunSpec({
         TestSettingsStore(dir).get() shouldBe TestSettings(uiScale = 2f)
     }
 
-    test("a save that fails throws and keeps the old file and the current settings") {
+    test("a save that cannot replace the file writes it in place") {
+        val dir = newDir()
+        dir.resolve(USER_SETTINGS_FILE).writeText("""{ "uiScale": 2.0 }""")
+        dir.resolve(NEW_FILE).createDirectory()
+
+        TestSettingsStore(dir).save(TestSettings(uiScale = 3f))
+
+        TestSettingsStore(dir).get().uiScale shouldBe 3f
+    }
+
+    test("a save that cannot write the file at all throws and keeps the current settings") {
         val dir = newDir()
         val file = dir.resolve(USER_SETTINGS_FILE)
         file.writeText("""{ "uiScale": 2.0 }""")
         val store = TestSettingsStore(dir)
         store.get().uiScale shouldBe 2f
+        file.deleteExisting()
+        file.createDirectory()
 
-        withMovesRefused(dir) {
-            shouldThrow<GdxRuntimeException> { store.save(TestSettings(uiScale = 3f)) }
-        }
+        shouldThrow<GdxRuntimeException> { store.save(TestSettings(uiScale = 3f)) }
 
         store.get().uiScale shouldBe 2f
-        file.readText() shouldBe """{ "uiScale": 2.0 }"""
     }
 
     // A crash cannot be staged, so this looks for its cause: a second name for the old file shows any write into it.
@@ -180,11 +196,8 @@ class SettingsStoreTest : FunSpec({
         TestSettingsStore(dir).get().uiScale shouldBe 3f
     }
 
-    // The directory in the way fails a write beside the link: the linked file may be on another file system, where a
-    // move from there is not atomic.
-    test("saving through a symbolic link updates the file it points at, from a new file written beside that file") {
+    test("saving through a symbolic link keeps the link and updates the file it points at") {
         val dir = newDir()
-        dir.resolve(NEW_FILE).createDirectory()
         val linkedFile = dir.resolve("elsewhere").createDirectory().resolve("linked.json")
         linkedFile.writeText("{}")
         val link = dir.resolve(USER_SETTINGS_FILE).createSymbolicLinkPointingTo(linkedFile)
@@ -195,13 +208,14 @@ class SettingsStoreTest : FunSpec({
         linkedFile.readText() shouldContain "3.0"
     }
 
-    test("a first start on a symbolic link that points at nothing still saves the settings") {
+    test("a first start on a symbolic link that points at nothing creates the file it points at") {
         val dir = newDir()
-        val link = dir.resolve(USER_SETTINGS_FILE).createSymbolicLinkPointingTo(dir.resolve("missing.json"))
+        val linkedFile = dir.resolve("missing.json")
+        dir.resolve(USER_SETTINGS_FILE).createSymbolicLinkPointingTo(linkedFile)
 
         TestSettingsStore(dir).get() shouldBe TestSettings()
 
-        link.exists() shouldBe true
+        linkedFile.exists() shouldBe true
     }
 
     test("the first start writes a settings file into a directory that does not exist yet") {
