@@ -3,11 +3,13 @@ package com.runt9.kgdf.ui
 import com.badlogic.gdx.Application
 import com.badlogic.gdx.Gdx
 import com.badlogic.gdx.Graphics
+import com.badlogic.gdx.Input
 import com.badlogic.gdx.backends.lwjgl3.Lwjgl3Files
 import com.badlogic.gdx.graphics.GL20
 import com.badlogic.gdx.utils.GdxNativesLoader
 import com.badlogic.gdx.utils.viewport.FitViewport
 import com.kotcrab.vis.ui.VisUI
+import com.kotcrab.vis.ui.widget.VisWindow
 import com.runt9.kgdf.asset.SkinLoader
 import com.runt9.kgdf.event.EventBus
 import com.runt9.kgdf.event.enqueueShowDialog
@@ -162,17 +164,19 @@ class DialogManagerTest : FunSpec({
         stage.activeDialogs shouldContainExactly listOf(built.dialogs.last())
     }
 
-    // VisDialog's own buttons and keys close a dialog this way, without going through its controller.
-    test("a dialog that was closed through its view is shown when it is asked for again") {
+    test("a dialog whose window closed itself is shown when it is asked for again") {
         bus.enqueueShowDialog<PrimaryDialogController>(built)
         handleRequests()
-        stage.activeDialogs.single().view.hide()
+        stage.activeDialogs.single().view.closeOnEscape()
+        stage.keyDown(Input.Keys.ESCAPE)
+        // The first finishes the fade, and only the one after it removes the window.
+        repeat(2) { stage.act(VisWindow.FADE_TIME) }
 
         bus.enqueueShowDialog<PrimaryDialogController>(built)
         handleRequests()
 
         built.dialogs shouldHaveSize 2
-        stage.activeDialogs.filter { it.isShown } shouldContainExactly listOf(built.dialogs.last())
+        stage.actors.toList() shouldContainExactly listOf(built.dialogs.last().view)
     }
 
     test("an open dialog does not keep one of a related class from being shown") {
