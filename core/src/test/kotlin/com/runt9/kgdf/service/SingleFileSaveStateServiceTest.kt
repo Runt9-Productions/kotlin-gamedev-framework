@@ -1,17 +1,21 @@
 package com.runt9.kgdf.service
 
+import com.badlogic.gdx.utils.GdxRuntimeException
 import com.runt9.kgdf.game.GameConfig
 import com.runt9.kgdf.log.KgdfLog
+import com.runt9.kgdf.log.LogLevel
 import com.runt9.kgdf.log.LogSink
 import com.runt9.kgdf.testsupport.capturingLogs
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import kotlinx.serialization.Serializable
 import java.nio.file.Path
 import kotlin.io.path.createDirectory
 import kotlin.io.path.createLinkPointingTo
+import kotlin.io.path.createSymbolicLinkPointingTo
 import kotlin.io.path.exists
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.moveTo
@@ -19,6 +23,8 @@ import kotlin.io.path.name
 import kotlin.io.path.readBytes
 import kotlin.io.path.writeBytes
 import kotlin.reflect.KClass
+
+private const val COPY_FILE = "savedRun.unreadable-1"
 
 @Serializable
 private class LevelAndLivesState(val level: Int = 1, val lives: Int = 3)
@@ -29,6 +35,9 @@ private class LivesState(val lives: Int = 5)
 
 private class VersionedSaveStateService<T : Any>(stateType: KClass<T>, gameConfig: GameConfig) :
     SingleFileSaveStateService<T>(stateType, gameConfig)
+
+private class SettingAsideSaveStateService(gameConfig: GameConfig) :
+    SingleFileSaveStateService<CounterState>(CounterState::class, gameConfig, setAsideUndecodableSave = true)
 
 class SingleFileSaveStateServiceTest : FunSpec({
     lateinit var gameConfig: GameConfig
@@ -87,6 +96,46 @@ class SingleFileSaveStateServiceTest : FunSpec({
         saveFile.writeBytes(content.copyOf(content.size / 2))
 
         shouldThrow<InvalidSaveFileException> { service.hasSavedFile() }
+    }
+
+    context("a service that sets aside a save it cannot decode") {
+        test("copies the save once and then reports no save") {
+            val damagedSave = "not a save".encodeToByteArray()
+            saveFile.writeBytes(damagedSave)
+            val settingAsideService = SettingAsideSaveStateService(gameConfig)
+
+            capturingLogs(LogLevel.ERROR) { logs ->
+                settingAsideService.hasSavedFile() shouldBe false
+                settingAsideService.hasSavedFile() shouldBe false
+
+                logs.entries.single().message shouldContain COPY_FILE
+            }
+            savesDir.listDirectoryEntries().map { it.name } shouldBe listOf(COPY_FILE)
+            savesDir.resolve(COPY_FILE).readBytes() shouldBe damagedSave
+        }
+
+        test("reports no save and leaves the file alone when it cannot be copied") {
+            val damagedSave = "not a save".encodeToByteArray()
+            saveFile.writeBytes(damagedSave)
+            // A name that looks free and cannot be written: the link points into a directory that does not exist.
+            savesDir.resolve(COPY_FILE).createSymbolicLinkPointingTo(savesDir.resolve("missing").resolve("file"))
+
+            capturingLogs(LogLevel.ERROR) { logs ->
+                SettingAsideSaveStateService(gameConfig).hasSavedFile() shouldBe false
+
+                logs.entries.single().message shouldContain "could not be copied"
+            }
+            saveFile.readBytes() shouldBe damagedSave
+        }
+
+        // A directory cannot be read as a file by any user, on any platform.
+        test("throws for a save whose bytes cannot be read, and leaves it alone") {
+            saveFile.createDirectory()
+
+            shouldThrow<GdxRuntimeException> { SettingAsideSaveStateService(gameConfig).hasSavedFile() }
+
+            savesDir.listDirectoryEntries().map { it.name } shouldBe listOf("savedRun")
+        }
     }
 
     test("a save holding a property the state no longer has still loads") {

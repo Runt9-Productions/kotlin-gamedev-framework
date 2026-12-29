@@ -4,7 +4,7 @@ import com.badlogic.gdx.utils.GdxRuntimeException
 import com.runt9.kgdf.game.GameConfig
 import com.runt9.kgdf.log.kgdfLogger
 import com.runt9.kgdf.util.replaceFile
-import com.runt9.kgdf.util.writeFile
+import com.runt9.kgdf.util.replaceUndecodableFile
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromStream
@@ -26,8 +26,7 @@ abstract class SettingsStore<T : PlayerSettings>(
         prettyPrint = true
         ignoreUnknownKeys = true
     }
-    private val settingsDir = gameConfig.gameDataPath
-    private val settingsFile = settingsDir.resolve(USER_SETTINGS_FILE)
+    private val settingsFile = gameConfig.gameDataPath.resolve(USER_SETTINGS_FILE)
 
     private lateinit var settings: T
 
@@ -66,30 +65,16 @@ abstract class SettingsStore<T : PlayerSettings>(
             settings = json.decodeFromStream(serializer, content.inputStream())
         } catch (e: Exception) { // A consumer's field serializer can throw any type on a bad value.
             settings = recoverySettings
-            val outcome = replaceUndecodableFile(content, e)
+            val outcome = replaceUndecodableFile(
+                settingsFile,
+                content,
+                cause = e,
+                whenReplaced = "overwritten with the recovery settings",
+                whenNotReplaced = "the recovery settings could not be saved"
+            ) { save(recoverySettings) }
             logger.error(e) { "Could not decode $settingsFile, using the recovery settings. $outcome" }
         }
     }
-
-    /** Never throws. A failure is added to [cause], and the returned sentence says how far this got. */
-    private fun replaceUndecodableFile(content: ByteArray, cause: Exception): String {
-        var outcome = "The file could not be copied, so the next save overwrites it."
-        try {
-            val copy = unusedCopyFile()
-            writeFile(copy, content, forceToDisk = true)
-            outcome = "The file was copied to $copy, but the recovery settings could not be saved."
-            save(recoverySettings)
-            outcome = "The file was copied to $copy and overwritten with the recovery settings."
-        } catch (e: Exception) {
-            cause.addSuppressed(e)
-        }
-
-        return outcome
-    }
-
-    private fun unusedCopyFile() = generateSequence(1) { it + 1 }
-        .map { settingsDir.resolve("$USER_SETTINGS_FILE.unreadable-$it") }
-        .first { !Files.exists(it) }
 
     /**
      * A crash during a save leaves the old file or the new one whole, except where the file has to be written in place:
