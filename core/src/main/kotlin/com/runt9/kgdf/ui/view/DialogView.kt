@@ -37,6 +37,9 @@ abstract class DialogView(override val controller: DialogController, name: Strin
         controller.isShown = false
     }
 
+    /** The default only fades the window out, which leaves the controller loaded and handling events. */
+    override fun close() = controller.hide()
+
     override fun dispose() {
         contentTable.clear()
         buttonsTable.clear()
