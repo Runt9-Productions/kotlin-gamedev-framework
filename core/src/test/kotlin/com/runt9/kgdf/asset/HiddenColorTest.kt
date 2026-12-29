@@ -18,6 +18,7 @@ import com.badlogic.gdx.utils.GdxNativesLoader
 import com.kotcrab.vis.ui.VisUI
 import com.runt9.kgdf.async.AsyncFactory
 import com.runt9.kgdf.inject.Injector
+import com.runt9.kgdf.testsupport.stub
 import io.kotest.assertions.withClue
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.matchers.concurrent.shouldCompleteWithin
@@ -31,7 +32,6 @@ import ktx.async.KtxAsync
 import ktx.inject.Context
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
-import java.lang.reflect.Proxy
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.zip.GZIPOutputStream
@@ -98,20 +98,6 @@ private fun emptyEtc1File(): ByteArray {
  */
 private class InlineAsyncFactory : AsyncFactory() {
     override fun newAsyncContext(threadName: String): CoroutineDispatcher = Dispatchers.Unconfined
-}
-
-/** Every method does nothing and returns 0, false or null, except for what [onCall] sees. */
-private inline fun <reified T> stub(crossinline onCall: (method: String, args: Array<Any?>) -> Unit = { _, _ -> }): T {
-    val proxy = Proxy.newProxyInstance(T::class.java.classLoader, arrayOf(T::class.java)) { _, method, args ->
-        onCall(method.name, args ?: emptyArray())
-        when (method.returnType) {
-            Int::class.java -> 0
-            Float::class.java -> 0f
-            Boolean::class.java -> false
-            else -> null
-        }
-    }
-    return proxy as T
 }
 
 private fun ByteBuffer.toPixels(): List<Int> {
