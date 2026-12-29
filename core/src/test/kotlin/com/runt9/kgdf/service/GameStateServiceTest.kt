@@ -27,7 +27,15 @@ class CounterState(var count: Int = 0, override val rng: SeededRandomizer = Seed
 
 class CounterStateUpdated(newState: CounterState) : GameStateUpdated<CounterState>(newState)
 
-class CounterSaveStateService(gameConfig: GameConfig) : SingleFileSaveStateService<CounterState>(CounterState::class, gameConfig)
+open class CounterSaveStateService(gameConfig: GameConfig) : SingleFileSaveStateService<CounterState>(CounterState::class, gameConfig)
+
+/** Refuses to write a negative count. */
+class NonNegativeCounterSaveStateService(gameConfig: GameConfig) : CounterSaveStateService(gameConfig) {
+    override fun saveState(saveState: CounterState) {
+        if (saveState.count < 0) return
+        super.saveState(saveState)
+    }
+}
 
 class CounterStateService(eventBus: EventBus, saveStateService: CounterSaveStateService, serviceAsync: ServiceAsync) :
     GameStateService<CounterState, CounterStateUpdated>(eventBus, saveStateService, serviceAsync) {
@@ -42,9 +50,9 @@ class GameStateServiceTest : FunSpec({
     lateinit var service: CounterStateService
     val events = mutableListOf<CounterStateUpdated>()
 
-    fun serviceOverGameData(): CounterStateService {
+    fun serviceOverGameData(saveStateServiceFor: (GameConfig) -> CounterSaveStateService = ::CounterSaveStateService): CounterStateService {
         val asyncFactory = TestAsyncFactory(scheduler)
-        val saveStateService = CounterSaveStateService(GameConfig("GameStateServiceTest", gameDataPath = gameDataPath))
+        val saveStateService = saveStateServiceFor(GameConfig("GameStateServiceTest", gameDataPath = gameDataPath))
         return CounterStateService(bus, saveStateService, ServiceAsync(asyncFactory))
     }
 
@@ -94,6 +102,18 @@ class GameStateServiceTest : FunSpec({
     test("a fresh service loads the state an earlier one saved") {
         service.save(CounterState(count = 7))
 
+        serviceOverGameData().load().count shouldBe 7
+    }
+
+    test("a state whose write an override skips is still cached and announced, and the file keeps the last one written") {
+        val skippingService = serviceOverGameData(::NonNegativeCounterSaveStateService)
+        skippingService.save(CounterState(count = 7))
+
+        skippingService.save(CounterState(count = -1))
+        scheduler.advanceUntilIdle()
+
+        skippingService.peek { count } shouldBe -1
+        events.map { it.newState.count } shouldBe listOf(7, -1)
         serviceOverGameData().load().count shouldBe 7
     }
 
