@@ -169,6 +169,23 @@ class SettingsStoreTest : FunSpec({
         TestSettingsStore(dir).get().uiScale shouldBe 3f
     }
 
+    // Stands in for a full disk: on an interrupted thread a file channel opens and moves as usual but refuses to write.
+    test("a save whose new file opens but cannot be written throws and leaves the old file alone") {
+        val dir = newDir()
+        val file = dir.resolve(USER_SETTINGS_FILE)
+        file.writeText("""{ "uiScale": 2.0 }""")
+        val store = TestSettingsStore(dir)
+
+        Thread.currentThread().interrupt()
+        try {
+            shouldThrow<GdxRuntimeException> { store.save(TestSettings(uiScale = 3f)) }
+        } finally {
+            Thread.interrupted()
+        }
+
+        file.readText() shouldBe """{ "uiScale": 2.0 }"""
+    }
+
     test("a save that cannot write the file at all throws and keeps the current settings") {
         val dir = newDir()
         val file = dir.resolve(USER_SETTINGS_FILE)

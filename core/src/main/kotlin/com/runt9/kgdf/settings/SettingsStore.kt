@@ -6,10 +6,16 @@ import com.runt9.kgdf.log.kgdfLogger
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromStream
-import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.FileSystemException
 import java.nio.file.Files
+import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardOpenOption.CREATE
+import java.nio.file.StandardOpenOption.TRUNCATE_EXISTING
+import java.nio.file.StandardOpenOption.WRITE
 
 /**
  * @param recoverySettings used when there is a settings file that cannot be read or decoded. What the player had chosen
@@ -76,7 +82,7 @@ abstract class SettingsStore<T : PlayerSettings>(
         var outcome = "The file could not be copied, so the next save overwrites it."
         try {
             val copy = unusedCopyFile()
-            Files.write(copy, content)
+            writeToDisk(copy, content)
             outcome = "The file was copied to $copy, but the recovery settings could not be saved."
             save(recoverySettings)
             outcome = "The file was copied to $copy and overwritten with the recovery settings."
@@ -93,7 +99,8 @@ abstract class SettingsStore<T : PlayerSettings>(
 
     /**
      * A crash during a save leaves the old file or the new one whole, except where the file has to be written in place:
-     * when it is a symbolic link, or when replacing it failed. A crash or an error can then leave part of a file.
+     * when it is a symbolic link, or when a new file could not be opened beside it or moved over it. A crash or an error can
+     * then leave part of a file.
      *
      * @throws GdxRuntimeException if the file could not be written. [get] still returns the previous settings.
      */
@@ -118,7 +125,9 @@ abstract class SettingsStore<T : PlayerSettings>(
 
         try {
             replaceAtomically(content)
-        } catch (e: IOException) {
+        } catch (e: FileSystemException) {
+            // Only a refused open or move is this type. A full disk fails the write with a plain IOException, and writing in
+            // place then would empty the old file with no room for the new content.
             logger.warn(e) { "Could not replace $settingsFile, writing it in place" }
             Files.write(settingsFile, content)
         }
@@ -126,11 +135,18 @@ abstract class SettingsStore<T : PlayerSettings>(
 
     private fun replaceAtomically(content: ByteArray) {
         val newFile = settingsDir.resolve("$USER_SETTINGS_FILE.tmp")
-        FileOutputStream(newFile.toFile()).use {
-            it.write(content)
-            // Without this, a power loss after the move can leave the new name on a file whose content never reached the disk.
-            it.channel.force(true)
-        }
+        writeToDisk(newFile, content)
         Files.move(newFile, settingsFile, ATOMIC_MOVE)
+    }
+
+    /** Returns once [content] is on the disk, so that a power loss cannot undo it after the old file has been replaced. */
+    private fun writeToDisk(file: Path, content: ByteArray) {
+        FileChannel.open(file, CREATE, WRITE, TRUNCATE_EXISTING).use {
+            val remaining = ByteBuffer.wrap(content)
+            while (remaining.hasRemaining()) {
+                it.write(remaining)
+            }
+            it.force(true)
+        }
     }
 }
