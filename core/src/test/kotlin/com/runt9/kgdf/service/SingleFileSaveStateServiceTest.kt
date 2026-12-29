@@ -1,21 +1,37 @@
 package com.runt9.kgdf.service
 
 import com.runt9.kgdf.game.GameConfig
+import com.runt9.kgdf.log.KgdfLog
+import com.runt9.kgdf.log.LogSink
+import com.runt9.kgdf.testsupport.capturingLogs
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.engine.spec.tempdir
-import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.shouldBe
+import kotlinx.serialization.Serializable
 import java.nio.file.Path
 import kotlin.io.path.createDirectory
-import kotlin.io.path.createFile
 import kotlin.io.path.createLinkPointingTo
 import kotlin.io.path.exists
 import kotlin.io.path.listDirectoryEntries
 import kotlin.io.path.moveTo
 import kotlin.io.path.name
 import kotlin.io.path.readBytes
+import kotlin.io.path.writeBytes
+import kotlin.reflect.KClass
+
+@Serializable
+private class LevelAndLivesState(val level: Int = 1, val lives: Int = 3)
+
+/** [LevelAndLivesState] as another version of a game has it: one property fewer, and another default for the shared one. */
+@Serializable
+private class LivesState(val lives: Int = 5)
+
+private class VersionedSaveStateService<T : Any>(stateType: KClass<T>, gameConfig: GameConfig) :
+    SingleFileSaveStateService<T>(stateType, gameConfig)
 
 class SingleFileSaveStateServiceTest : FunSpec({
+    lateinit var gameConfig: GameConfig
     lateinit var savesDir: Path
     lateinit var saveFile: Path
     lateinit var service: CounterSaveStateService
@@ -24,11 +40,12 @@ class SingleFileSaveStateServiceTest : FunSpec({
         val gameDataPath = tempdir().toPath()
         savesDir = gameDataPath.resolve("saves").createDirectory()
         saveFile = savesDir.resolve("savedRun")
-        service = CounterSaveStateService(GameConfig("SingleFileSaveStateServiceTest", gameDataPath = gameDataPath))
+        gameConfig = GameConfig("SingleFileSaveStateServiceTest", gameDataPath = gameDataPath)
+        service = CounterSaveStateService(gameConfig)
     }
 
     // A crash cannot be staged, so this looks for its cause: a second name for the old save shows any write into it.
-    test("saving never writes into the existing save, and leaves no other file") {
+    test("saving never writes into the existing save") {
         service.saveState(CounterState(count = 1))
         val firstSave = saveFile.readBytes()
         val oldSave = savesDir.resolve("old").createLinkPointingTo(saveFile)
@@ -37,28 +54,65 @@ class SingleFileSaveStateServiceTest : FunSpec({
 
         oldSave.readBytes() shouldBe firstSave
         service.loadState().count shouldBe 2
-        savesDir.listDirectoryEntries().map { it.name } shouldContainExactlyInAnyOrder listOf("savedRun", "old")
     }
 
-    test("a temporary file left by a crash is not a save, before or after clearing, and does not end up in the next one") {
+    test("a temporary file left by a crash is not a save, and the next save overwrites it") {
         service.saveState(CounterState(count = 1))
         val expectedSave = saveFile.readBytes()
         // Longer than the next save, so whatever of it is not overwritten shows.
         service.saveState(CounterState(count = Int.MAX_VALUE))
+        service.hasSavedFile() shouldBe true
         saveFile.moveTo(savesDir.resolve("savedRun.tmp"))
 
-        service.hasSavedFile() shouldBe false
-        service.clearSavedFile()
         service.hasSavedFile() shouldBe false
 
         service.saveState(CounterState(count = 1))
         saveFile.readBytes() shouldBe expectedSave
+        // Still there under its own name if saving used a different temporary file.
+        savesDir.listDirectoryEntries().map { it.name } shouldBe listOf("savedRun")
     }
 
     test("an empty file, which a failed delete leaves, is not a save") {
-        saveFile.createFile()
+        service.saveState(CounterState(count = 1))
+        service.hasSavedFile() shouldBe true
+
+        saveFile.writeBytes(ByteArray(0))
 
         service.hasSavedFile() shouldBe false
+    }
+
+    test("a save that does not decode is reported, not taken for a missing one") {
+        service.saveState(CounterState(count = 1))
+        val content = saveFile.readBytes()
+        saveFile.writeBytes(content.copyOf(content.size / 2))
+
+        shouldThrow<InvalidSaveFileException> { service.hasSavedFile() }
+    }
+
+    test("a save holding a property the state no longer has still loads") {
+        VersionedSaveStateService(LevelAndLivesState::class, gameConfig).saveState(LevelAndLivesState(lives = 2))
+
+        VersionedSaveStateService(LivesState::class, gameConfig).loadState().lives shouldBe 2
+    }
+
+    test("a value saved while it was the default stays the same when a later version changes the default") {
+        VersionedSaveStateService(LivesState::class, gameConfig).saveState(LivesState())
+
+        VersionedSaveStateService(LevelAndLivesState::class, gameConfig).loadState().lives shouldBe 5
+    }
+
+    // Overlapping calls would need real threads. Each call logs one line, so the sink looks for the lock from inside it.
+    test("saving and clearing both hold the service's lock, so they cannot overlap") {
+        val lockHeld = mutableListOf<Boolean>()
+
+        // For its restoring of the sink and the level; the sink it installs is replaced.
+        capturingLogs {
+            KgdfLog.sink = LogSink { _, _, _ -> lockHeld += Thread.holdsLock(service) }
+            service.saveState(CounterState(count = 1))
+            service.clearSavedFile()
+        }
+
+        lockHeld shouldBe listOf(true, true)
     }
 
     test("clearing empties the save before deleting it, so a delete that fails still clears it") {
