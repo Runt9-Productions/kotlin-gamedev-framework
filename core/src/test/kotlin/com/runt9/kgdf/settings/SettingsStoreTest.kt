@@ -1,8 +1,10 @@
 package com.runt9.kgdf.settings
 
+import com.badlogic.gdx.utils.GdxRuntimeException
 import com.runt9.kgdf.game.GameConfig
 import com.runt9.kgdf.log.LogLevel
 import com.runt9.kgdf.testsupport.capturingLogs
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.datatest.withData
 import io.kotest.engine.spec.tempdir
@@ -10,13 +12,13 @@ import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
-import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.io.path.createDirectory
 import kotlin.io.path.createLinkPointingTo
@@ -29,6 +31,7 @@ import kotlin.io.path.readText
 import kotlin.io.path.writeText
 
 private const val KEPT_FILE = "settings.json.unreadable-1"
+private const val NEW_FILE = "settings.json.tmp"
 
 /** Throws [StringIndexOutOfBoundsException], not a serialization exception, on an empty value. */
 private object InitialSerializer : KSerializer<Char> {
@@ -61,6 +64,18 @@ private class TestSettingsStore(dir: Path) : SettingsStore<TestSettings>(
 )
 
 private fun Path.fileNames() = listDirectoryEntries().map { it.name }
+
+/** Lets the new file be written but not moved: an existing file in a read-only directory can be written, never renamed. */
+private fun <T> withMovesRefused(dir: Path, block: () -> T): T {
+    dir.resolve(NEW_FILE).writeText("")
+    dir.toFile().setWritable(false)
+
+    return try {
+        block()
+    } finally {
+        dir.toFile().setWritable(true)
+    }
+}
 
 class SettingsStoreTest : FunSpec({
     fun newDir() = tempdir().toPath()
@@ -98,7 +113,7 @@ class SettingsStoreTest : FunSpec({
     test("an unreadable file stays in place when the recovery settings cannot be written") {
         val dir = newDir()
         dir.resolve(USER_SETTINGS_FILE).writeText("not json")
-        dir.resolve("settings.json.tmp").createDirectory()
+        dir.resolve(NEW_FILE).createDirectory()
 
         capturingLogs { TestSettingsStore(dir).get() } shouldBe recoverySettings
 
@@ -119,19 +134,37 @@ class SettingsStoreTest : FunSpec({
         val dir = newDir()
         val file = dir.resolve(USER_SETTINGS_FILE)
         file.writeText("not json")
-        dir.toFile().setWritable(false)
 
-        try {
-            capturingLogs(LogLevel.ERROR) { logs ->
-                TestSettingsStore(dir).get() shouldBe recoverySettings
+        capturingLogs(LogLevel.ERROR) { logs ->
+            withMovesRefused(dir) { TestSettingsStore(dir).get() } shouldBe recoverySettings
 
-                logs.entries shouldHaveSize 1
-            }
-            dir.fileNames() shouldBe listOf(USER_SETTINGS_FILE)
-            file.readText() shouldBe "not json"
-        } finally {
-            dir.toFile().setWritable(true)
+            logs.entries shouldHaveSize 1
+            logs.entries.single().message shouldNotContain KEPT_FILE
         }
+        dir.fileNames() shouldContainExactlyInAnyOrder listOf(USER_SETTINGS_FILE, NEW_FILE)
+        file.readText() shouldBe "not json"
+    }
+
+    test("a key the settings no longer have is ignored, and the rest of the file is still read") {
+        val dir = newDir()
+        dir.resolve(USER_SETTINGS_FILE).writeText("""{ "removedKey": 1, "uiScale": 2.0 }""")
+
+        TestSettingsStore(dir).get() shouldBe TestSettings(uiScale = 2f)
+    }
+
+    test("a save that fails throws and keeps the old file and the current settings") {
+        val dir = newDir()
+        val file = dir.resolve(USER_SETTINGS_FILE)
+        file.writeText("""{ "uiScale": 2.0 }""")
+        val store = TestSettingsStore(dir)
+        store.get().uiScale shouldBe 2f
+
+        withMovesRefused(dir) {
+            shouldThrow<GdxRuntimeException> { store.save(TestSettings(uiScale = 3f)) }
+        }
+
+        store.get().uiScale shouldBe 2f
+        file.readText() shouldBe """{ "uiScale": 2.0 }"""
     }
 
     // A crash cannot be staged, so this looks for its cause: a second name for the old file shows any write into it.
@@ -147,8 +180,11 @@ class SettingsStoreTest : FunSpec({
         TestSettingsStore(dir).get().uiScale shouldBe 3f
     }
 
-    test("saving through a symbolic link updates the file it points at") {
+    // The directory in the way fails a write beside the link: the linked file may be on another file system, where a
+    // move from there is not atomic.
+    test("saving through a symbolic link updates the file it points at, from a new file written beside that file") {
         val dir = newDir()
+        dir.resolve(NEW_FILE).createDirectory()
         val linkedFile = dir.resolve("elsewhere").createDirectory().resolve("linked.json")
         linkedFile.writeText("{}")
         val link = dir.resolve(USER_SETTINGS_FILE).createSymbolicLinkPointingTo(linkedFile)
@@ -159,6 +195,15 @@ class SettingsStoreTest : FunSpec({
         linkedFile.readText() shouldContain "3.0"
     }
 
+    test("a first start on a symbolic link that points at nothing still saves the settings") {
+        val dir = newDir()
+        val link = dir.resolve(USER_SETTINGS_FILE).createSymbolicLinkPointingTo(dir.resolve("missing.json"))
+
+        TestSettingsStore(dir).get() shouldBe TestSettings()
+
+        link.exists() shouldBe true
+    }
+
     test("the first start writes a settings file into a directory that does not exist yet") {
         val dir = newDir().resolve("company").resolve("title")
 
@@ -167,7 +212,7 @@ class SettingsStoreTest : FunSpec({
         dir.resolve(USER_SETTINGS_FILE).exists() shouldBe true
     }
 
-    test("saved settings are read by the next start, with nothing else left in the directory") {
+    test("saved settings are indented JSON of the changed values only, read by the next start, with no other file left") {
         val dir = newDir()
         val changed = TestSettings(fullscreen = true, minLogLevel = LogLevel.DEBUG)
 
