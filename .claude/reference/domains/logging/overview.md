@@ -3,7 +3,7 @@ title: Logging
 type: note
 permalink: logging/overview
 tags: [ logging, testing, settings ]
-verified: 2026-08-14
+verified: 2026-12-29
 coverage: partial
 sources:
   - core/src/main/kotlin/com/runt9/kgdf/log/Logger.kt
@@ -12,13 +12,16 @@ sources:
   - core/src/main/kotlin/com/runt9/kgdf/log/KgdfLog.kt
   - core/src/main/kotlin/com/runt9/kgdf/log/KotlinLoggingLogger.kt
   - core/src/main/kotlin/com/runt9/kgdf/application/ApplicationInitializer.kt
+  - core/src/main/kotlin/com/runt9/kgdf/application/ApplicationConfiguration.kt
+  - core/src/main/kotlin/com/runt9/kgdf/game/KgdfGame.kt
   - core/src/main/kotlin/com/runt9/kgdf/settings/PlayerSettings.kt
+  - core/src/main/kotlin/com/runt9/kgdf/settings/SettingsStore.kt
   - core/src/testFixtures/kotlin/com/runt9/kgdf/testsupport/CapturingSink.kt
 ---
 
 # Logging
 
-> **Scope.** This note covers the `com.runt9.kgdf.log` package, how a level reaches it from player settings, and how tests capture output. It does **not** cover SLF4J/logback backend configuration, log file rotation, or `teeStderrToFile`'s interaction with a running application.
+> **Scope.** This note covers the `com.runt9.kgdf.log` package, how a level reaches it from player settings, what an unreadable settings file does to that, and how tests capture output. It does **not** cover SLF4J/logback backend configuration, log file rotation, or `teeStderrToFile`'s interaction with a running application. The 2026-12-29 pass re-read every source; the `[history]` line and what `Logger` was before it stopped using ktx are carried forward without a re-check.
 
 Read this before adding a log call in a hot path, before changing anything in `com.runt9.kgdf.log`, or before writing a test that asserts on log output.
 
@@ -32,7 +35,12 @@ Logging does **not** go through LibGDX. `Logger` is kgdfw's own, writing to a sw
 - [fact] There is no `OFF`. Errors always log, deliberately.
 - [trap] `LogLevel.gdxLevel` maps onto LibGDX's four levels and is lossy in both directions: LibGDX has no WARN, so WARN maps to `LOG_ERROR`, and TRACE maps to `LOG_DEBUG` because LibGDX has nothing more verbose. It exists only to keep LibGDX's own internal logging in step and is not used by `Logger`.
 - [fact] `PlayerSettings.minLogLevel` is the settings key. `ApplicationInitializer.initialize()` sets both `KgdfLog.minLevel` and `Gdx.app.logLevel` from it, because LibGDX's internal logging still routes through `Gdx.app`.
-- [invariant] An implementation of `PlayerSettings` must give `minLogLevel` a default. Without one, kotlinx.serialization throws `MissingFieldException` for any settings file written before the key existed, and `SettingsStore.load()` has no try/catch and runs during startup #silent-failure.
+- [invariant] An implementation of `PlayerSettings` must give `minLogLevel` a default. Without one, kotlinx.serialization throws `MissingFieldException` for any settings file written before the key existed, and `SettingsStore.load()` then treats that file as one that does not decode, so every player with such a file is back on the store's recovery settings for every key, and only an ERROR line says so. The same holds for any key added later #silent-failure.
+- [fact] `SettingsStore.load()` logs one ERROR line and uses the store's `recoverySettings` in two cases. When the file's bytes cannot be read, it leaves the file alone. When they do not decode, whatever the exception type, it copies them to `settings.json.unreadable-<n>` and then saves `recoverySettings` over the file. When the copy fails it saves nothing, so the file stays.
+- [trap] A settings file that could not be read or copied is overwritten by the next save with no copy kept, and the ERROR line is the only warning.
+- [fact] `SettingsStore.save()` moves a finished new file over the old one, so a crash leaves one of the two whole. It writes the file in place when `settings.json` is a symbolic link, or, after logging a WARN, when the new file could not be opened or its move was refused; a crash then can leave part of a file. When the new file opens but its content cannot be written, as on a full disk, it throws and the old file is untouched.
+- [trap] `recoverySettings` is an optional constructor argument that falls back to `defaultSettings`. A consumer whose defaults turn on something a player can opt out of, such as `usageData`, has to pass its own, or a file that cannot be read or decoded turns it back on #silent-failure.
+- [trap] **Until `ApplicationInitializer.initialize()` runs, the level is `KgdfLog`'s own default, ERROR**, and it runs from `KgdfGame.create()`, after the settings were first read to configure the window. Anything milder logged before that is dropped whatever level the player chose, including the WARN `defaultPlayerSettings()` logs without a display. A failure that has to be seen that early is logged at ERROR #silent-failure.
 - [history] The key was renamed from an `Int` `logLevel` rather than having its type changed in place. `ignoreUnknownKeys` drops the old key silently, where a type change on an existing key fails to deserialize every settings file in existence.
 
 ### Caller detection
