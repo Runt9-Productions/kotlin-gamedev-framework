@@ -39,7 +39,8 @@ abstract class SingleFileSaveStateService<T : Any>(
 
     /**
      * An override may skip the write by not calling super. [GameStateService] has already cached the state by then, and
-     * [GameStateService.save] has sent its update event, so only the file is left behind.
+     * [GameStateService.save] has sent its update event, so only the file is left behind. Saving an equal
+     * state again does not retry the write unless it is forced.
      */
     open fun saveState(saveState: T) {
         logger.debug { "Saving save state" }
