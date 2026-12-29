@@ -42,6 +42,8 @@ abstract class SingleFileSaveStateService<T : Any>(
     }
     private val savesDir by lazy { gameConfig.gameDataPath.resolve(SAVES_DIR) }
 
+    // Everything that opens the file is synchronized. A save still being written could otherwise move its file into place after
+    // a clear, and Windows can refuse to replace a file that is being read.
     private fun stateFileHandle() = Lwjgl3FileHandle(savesDir.resolve(filename).toFile(), Files.FileType.Absolute)
 
     /**
@@ -60,6 +62,7 @@ abstract class SingleFileSaveStateService<T : Any>(
         replaceFile(savesDir.resolve(filename), content, FORCE_SAVES_TO_DISK, logger)
     }
 
+    @Synchronized
     fun loadState(): T {
         logger.debug { "Loading save state" }
         val saveFile = stateFileHandle()
@@ -67,6 +70,7 @@ abstract class SingleFileSaveStateService<T : Any>(
 //        return json.decodeFromStream(stateType.serializer(), saveFile.read())
     }
 
+    @Synchronized
     fun hasSavedFile(): Boolean {
         val fileHandle = stateFileHandle()
         val isRealFile = fileHandle.exists() && fileHandle.readString().isNotEmpty()
@@ -81,7 +85,6 @@ abstract class SingleFileSaveStateService<T : Any>(
         return true
     }
 
-    // Synchronized with saveState: a save still being written would otherwise move its file into place after the delete.
     @Synchronized
     fun clearSavedFile(): Boolean {
         logger.debug { "Clearing saved file" }

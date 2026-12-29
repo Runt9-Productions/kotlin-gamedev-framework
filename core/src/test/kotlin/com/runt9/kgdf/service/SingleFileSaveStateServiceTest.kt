@@ -102,17 +102,18 @@ class SingleFileSaveStateServiceTest : FunSpec({
     }
 
     // Overlapping calls would need real threads. Each call logs one line, so the sink looks for the lock from inside it.
-    test("saving and clearing both hold the service's lock, so they cannot overlap") {
+    test("saving, loading and clearing all hold the service's lock, so they cannot overlap") {
         val lockHeld = mutableListOf<Boolean>()
 
         // For its restoring of the sink and the level; the sink it installs is replaced.
         capturingLogs {
             KgdfLog.sink = LogSink { _, _, _ -> lockHeld += Thread.holdsLock(service) }
             service.saveState(CounterState(count = 1))
+            service.loadState()
             service.clearSavedFile()
         }
 
-        lockHeld shouldBe listOf(true, true)
+        lockHeld shouldBe listOf(true, true, true)
     }
 
     test("clearing empties the save before deleting it, so a delete that fails still clears it") {
