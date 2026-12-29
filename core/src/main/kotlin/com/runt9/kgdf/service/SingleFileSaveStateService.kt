@@ -37,7 +37,11 @@ abstract class SingleFileSaveStateService<T : Any>(
 
     private fun stateFileHandle() = Lwjgl3FileHandle(savesDir.resolve(filename).toFile(), Files.FileType.Absolute)
 
-    fun saveState(saveState: T) {
+    /**
+     * An override may skip the write by not calling super. [GameStateService] has already cached the state by then, and
+     * [GameStateService.save] has sent its update event, so only the file is left behind.
+     */
+    open fun saveState(saveState: T) {
         logger.debug { "Saving save state" }
         val saveFile = stateFileHandle()
         saveFile.writeBytes(cbor.encodeToByteArray(stateType.serializer(), saveState), false)

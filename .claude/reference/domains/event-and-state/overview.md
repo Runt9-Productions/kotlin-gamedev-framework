@@ -3,7 +3,7 @@ title: Events, Async and State
 type: note
 permalink: event-and-state/overview
 tags: [ eventbus, async, state, persistence ]
-verified: 2026-10-03
+verified: 2026-12-29
 coverage: partial
 sources:
   - core/src/main/kotlin/com/runt9/kgdf/event/EventBus.kt
@@ -13,6 +13,7 @@ sources:
   - core/src/main/kotlin/com/runt9/kgdf/async/AsyncWorkQueue.kt
   - core/src/main/kotlin/com/runt9/kgdf/async/CombinedWorkSource.kt
   - core/src/main/kotlin/com/runt9/kgdf/service/GameStateService.kt
+  - core/src/main/kotlin/com/runt9/kgdf/service/SingleFileSaveStateService.kt
   - core/src/main/kotlin/com/runt9/kgdf/service/GameService.kt
   - core/src/main/kotlin/com/runt9/kgdf/service/GameServiceRegistry.kt
   - core/src/main/kotlin/com/runt9/kgdf/service/GameInitializer.kt
@@ -25,7 +26,7 @@ sources:
 
 # Events, Async and State
 
-> **Scope.** `EventBus`, `EventHandler`, `WorkSource`, `WorkTracker`, `AsyncWorkQueue`, `CombinedWorkSource`, `GameStateService`, `GameService`, `GameServiceRegistry`, `GameInitializer`, `ServiceAsync` and `AsyncFactory` were read in full. Not covered: `SingleFileSaveStateService` (the actual disk format and write path — only its call sites here were read), `Event`/`GameEvents`, and how any consuming project names or uses its own additional threads. The 2026-10-03 pass re-read only `GameStateService` and its new test `GameStateServiceTest`. The 2026-09-02 pass re-read only `GameStateService`, `AsyncFactory`, `TestAsyncFactory` and `AsyncWorkQueueTest`; everything in the EventBus, work-tracking and GameService-lifecycle sections is carried forward from the 2026-08-15 pass unverified.
+> **Scope.** `EventBus`, `EventHandler`, `WorkSource`, `WorkTracker`, `AsyncWorkQueue`, `CombinedWorkSource`, `GameStateService`, `GameService`, `GameServiceRegistry`, `GameInitializer`, `ServiceAsync` and `AsyncFactory` were read in full. Not covered: the disk format `SingleFileSaveStateService` writes, `Event`/`GameEvents`, and how any consuming project names or uses its own additional threads. The 2026-12-29 pass read `SingleFileSaveStateService`, `GameStateService` and `GameStateServiceTest` in full and re-checked the GameStateService section; every other section is carried forward unverified. The 2026-10-03 pass re-read only `GameStateService` and its new test `GameStateServiceTest`. The 2026-09-02 pass re-read only `GameStateService`, `AsyncFactory`, `TestAsyncFactory` and `AsyncWorkQueueTest`; everything in the EventBus, work-tracking and GameService-lifecycle sections is carried forward from the 2026-08-15 pass unverified.
 
 Four coupled concerns: how events are dispatched, how outstanding work is counted so a caller can tell when things have settled, which named thread work lands on, and how game state is loaded, mutated and persisted. Read this before writing an event handler, before implementing `WorkSource` on anything, before choosing between `load`, `peek`, `update` and `updateAsync`, and before assuming a `save` actually wrote anything.
 
@@ -109,9 +110,11 @@ flowchart LR
 - [trap] `peek`'s selector receives the live cache, and nothing enforces that it only reads. The KDoc on `peek` lists the three ways that leaks (mutating in the selector, returning a mutable part, and mutating an object after `save` stored it) #silent-failure.
 - [fact] `update(forceUpdate) { }` is **fully synchronous**: it is `load().apply { update(); save(this, forceUpdate) }`, running on the calling thread and returning after the save.
 - [fact] `updateAsync(forceUpdate) { }` is the same call wrapped in the injected `ServiceAsync.launchOnServiceThread`, i.e. fire-and-forget on `Service-Thread`. Because that context now comes from `AsyncFactory`, a test scheduler drains it like any other.
-- [fact] `save` enqueues the consumer's `updatedEvent(clone)` onto the EventBus before writing to disk. It is the only place the framework fires that event, so **every** persisted mutation announces itself and a handler is a general "state changed" hook rather than a per-call-site one.
+- [fact] `save` enqueues the consumer's `updatedEvent(clone)` onto the EventBus before writing to disk. It is the only place the framework fires that event, so **every** mutation `save` accepts announces itself, written or not, and a handler is a general "state changed" hook rather than a per-call-site one.
 - [trap] That `enqueueEvent` sits **inside** the same guard as the write, so the no-op save fires no event at all: a mutation the consumer's `equals` cannot see is dropped silently *and* nothing downstream is told. A binding or handler waiting on `updatedEvent` therefore just never updates, with no failed write to notice — `forceUpdate = true` is what fixes both halves at once #silent-failure.
 - [trap] The event is enqueued *before* `stateService.saveState`, and `enqueueEvent` returns immediately, so a handler can observe the new state while the disk write is still in flight or has yet to begin. Never treat receiving the update event as proof the save file is on disk #order-dependent.
+- [fact] **A consumer decides what reaches the disk by overriding `SingleFileSaveStateService.saveState`**, the one function in that class that is `open`. Not calling super skips the write. `GameStateService` calls it last, so the state is already cached, and `save` has already enqueued its update event; only the file keeps what was last written. `GameStateServiceTest` pins that contract.
+- [trap] An override that asks whether the file is there has to choose between `hasSavedFile()` and a bare existence check. `clearSavedFile()` empties the file before deleting it, so a failed delete leaves an empty file, which `hasSavedFile()` counts as absent. `hasSavedFile()` also decodes the whole file, and throws `InvalidSaveFileException` when it cannot #silent-failure.
 - [fact] `load()` initializes from `stateService.loadState()` when a save file exists, otherwise builds `initNewState()` and immediately saves it. It is the only path that reads the save file, so a first `load()` is not a pure read: in a process with no save yet it writes one.
 - [trap] `save` also initializes. On an uninitialized service its guard passes on `!isInitialized`, so it fills the cache, fires the update event and writes the file without ever reading the save already on disk, which it overwrites. A `save` before any `load` therefore discards an existing save silently, and `load()` afterwards returns the saved state rather than the file's old contents #silent-failure.
 - [risk] Initialization is check-then-act with no lock, so two threads making the first `load()` at once can both run `initNewState()` and `saveState()`. Not observed; it needs two threads to reach an uninitialized service.
