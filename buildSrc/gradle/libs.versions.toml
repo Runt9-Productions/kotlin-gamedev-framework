@@ -1,6 +1,7 @@
 [versions]
 kotlin = "2.5.0"
 kover = "0.9.11"
+freemarker = "2.3.35"
 # Below 0.53.0 this is broken on Gradle 9.3+ (calls a LenientConfiguration method that was removed) and
 # `dependencyUpdates` fails outright.
 versionsPlugin = "0.67.0"
@@ -12,3 +13,6 @@ kotlinxSerializationPlugin = { module = "org.jetbrains.kotlin.plugin.serializati
 # kgdfw-common-plugin. The two are not alternatives.
 koverPlugin = { module = "org.jetbrains.kotlinx:kover-gradle-plugin", version.ref = "kover" }
 benManesPlugin = { module = "io.github.ben-manes.versions:io.github.ben-manes.versions.gradle.plugin", version.ref = "versionsPlugin" }
+# Transitive through Kover, listed only so build.gradle.kts can hold it at a patched version. Drop both once Kover
+# brings in 2.3.35 or later itself.
+freemarker = { module = "org.freemarker:freemarker", version.ref = "freemarker" }
