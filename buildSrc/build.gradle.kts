@@ -13,4 +13,10 @@ dependencies {
     implementation(libs.kotlinxSerializationPlugin)
     implementation(libs.koverPlugin)
     implementation(libs.benManesPlugin)
+
+    constraints {
+        implementation(libs.freemarker) {
+            because("Kover's HTML reporter brings in 2.3.32, which has CVE-2026-84939 (fixed in 2.3.35)")
+        }
+    }
 }
