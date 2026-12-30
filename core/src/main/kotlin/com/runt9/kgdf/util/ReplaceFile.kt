@@ -65,3 +65,56 @@ internal fun writeFile(file: Path, content: ByteArray, forceToDisk: Boolean) {
         if (forceToDisk) it.fd.sync()
     }
 }
+
+/**
+ * Copies [content], read from [file], to the first free `<name>.unreadable-<n>` beside it, then calls [replace] to put
+ * something else in place of [file]. When the copy fails, [replace] is not called, [file] is left alone
+ * and no part of the copy stays.
+ *
+ * Never throws. A failure is added to [cause], and the returned sentence says how far this got, for the caller to log:
+ *
+ * `The file was copied to /data/settings.json.unreadable-1 and overwritten with the recovery settings.`
+ *
+ * @param whenReplaced ends the sentence after "The file was copied to ... and".
+ * @param whenNotReplaced ends the sentence after "The file was copied to ..., but".
+ */
+internal fun replaceUndecodableFile(
+    file: Path,
+    content: ByteArray,
+    cause: Exception,
+    whenReplaced: String,
+    whenNotReplaced: String,
+    replace: () -> Unit
+): String {
+    var outcome = "The file could not be copied, so the next save overwrites it."
+    try {
+        val copy = unusedCopyFile(file)
+        writeWholeFileOrNone(copy, content)
+        outcome = "The file was copied to $copy, but $whenNotReplaced."
+        replace()
+        outcome = "The file was copied to $copy and $whenReplaced."
+    } catch (e: Exception) {
+        cause.addSuppressed(e)
+    }
+
+    return outcome
+}
+
+private fun writeWholeFileOrNone(newFile: Path, content: ByteArray) {
+    // Throws if the name is taken, even by a link that points at nothing, so only a file created here is ever deleted.
+    Files.createFile(newFile)
+    try {
+        writeFile(newFile, content, forceToDisk = true)
+    } catch (e: IOException) {
+        try {
+            Files.delete(newFile)
+        } catch (deleteFailure: IOException) {
+            e.addSuppressed(deleteFailure)
+        }
+        throw e
+    }
+}
+
+private fun unusedCopyFile(file: Path) = generateSequence(1) { it + 1 }
+    .map { file.resolveSibling("${file.fileName}.unreadable-$it") }
+    .first { !Files.exists(it) }
