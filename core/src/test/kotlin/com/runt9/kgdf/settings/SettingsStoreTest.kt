@@ -1,6 +1,5 @@
 package com.runt9.kgdf.settings
 
-import com.badlogic.gdx.utils.GdxRuntimeException
 import com.runt9.kgdf.game.GameConfig
 import com.runt9.kgdf.log.LogLevel
 import com.runt9.kgdf.testsupport.capturingLogs
@@ -15,12 +14,14 @@ import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import java.nio.file.Path
 import kotlin.io.path.createDirectory
+import kotlin.io.path.createFile
 import kotlin.io.path.createLinkPointingTo
 import kotlin.io.path.createSymbolicLinkPointingTo
 import kotlin.io.path.deleteExisting
@@ -115,6 +116,30 @@ class SettingsStoreTest : FunSpec({
         dir.fileNames() shouldBe listOf(USER_SETTINGS_FILE)
     }
 
+    fun <R> withoutSearchPermission(dir: Path, block: () -> R): R {
+        dir.toFile().setExecutable(false)
+        try {
+            return block()
+        } finally {
+            dir.toFile().setExecutable(true)
+        }
+    }
+
+    // Not for root, who can search every folder, nor on Windows, where the permission cannot be taken away.
+    val searchPermissionHidesFiles = newDir().let { dir ->
+        val file = dir.resolve("file").createFile()
+        withoutSearchPermission(dir) { !file.exists() }
+    }
+    test("a file in a folder that cannot be searched is not taken for a first start, and the recovery settings are used")
+        .config(enabled = searchPermissionHidesFiles) {
+            val dir = newDir()
+            dir.resolve(USER_SETTINGS_FILE).writeText("{}")
+
+            capturingLogs {
+                withoutSearchPermission(dir) { TestSettingsStore(dir).get() } shouldBe recoverySettings
+            }
+        }
+
     test("a file that does not decode and cannot be copied is left alone and the recovery settings are used") {
         val dir = newDir()
         dir.resolve(USER_SETTINGS_FILE).writeText("not json")
@@ -171,29 +196,68 @@ class SettingsStoreTest : FunSpec({
 
     // Linux's /dev/full opens as usual and fails every write the way a full disk does.
     val fullDevice = Path.of("/dev/full")
-    test("a save whose new file opens but cannot be written throws and leaves the old file alone").config(enabled = fullDevice.exists()) {
+    test("a save whose new file opens but cannot be written leaves the old file alone").config(enabled = fullDevice.exists()) {
         val dir = newDir()
         val file = dir.resolve(USER_SETTINGS_FILE)
         file.writeText("""{ "uiScale": 2.0 }""")
         dir.resolve(NEW_FILE).createSymbolicLinkPointingTo(fullDevice)
 
-        shouldThrow<GdxRuntimeException> { TestSettingsStore(dir).save(TestSettings(uiScale = 3f)) }
+        capturingLogs { TestSettingsStore(dir).save(TestSettings(uiScale = 3f)) }
 
         file.readText() shouldBe """{ "uiScale": 2.0 }"""
     }
 
-    test("a save that cannot write the file at all throws and keeps the current settings") {
+    test("recovery settings that do not fit on a full disk are reported as not saved").config(enabled = fullDevice.exists()) {
         val dir = newDir()
-        val file = dir.resolve(USER_SETTINGS_FILE)
-        file.writeText("""{ "uiScale": 2.0 }""")
+        dir.resolve(USER_SETTINGS_FILE).writeText("not json")
+        dir.resolve(NEW_FILE).createSymbolicLinkPointingTo(fullDevice)
+
+        capturingLogs(LogLevel.ERROR) { logs ->
+            TestSettingsStore(dir).get() shouldBe recoverySettings
+
+            logs.entries.single().message shouldContain "could not be saved"
+        }
+    }
+
+    test("settings that cannot be written are logged and kept for the session, and the next save writes its own") {
+        val dir = newDir()
+        // No file can be written over a directory.
+        val blocker = dir.resolve(USER_SETTINGS_FILE).createDirectory()
         val store = TestSettingsStore(dir)
-        store.get().uiScale shouldBe 2f
-        file.deleteExisting()
-        file.createDirectory()
 
-        shouldThrow<GdxRuntimeException> { store.save(TestSettings(uiScale = 3f)) }
+        capturingLogs(LogLevel.ERROR) { logs ->
+            store.save(TestSettings(uiScale = 3f))
 
-        store.get().uiScale shouldBe 2f
+            logs.entries shouldHaveSize 1
+        }
+        store.get().uiScale shouldBe 3f
+
+        blocker.deleteExisting()
+        store.save(store.get().copy(mainVolume = 0.5f))
+
+        TestSettingsStore(dir).get() shouldBe TestSettings(uiScale = 3f, mainVolume = 0.5f)
+    }
+
+    test("settings that cannot be encoded throw, and the settings from before stay current") {
+        val store = TestSettingsStore(newDir())
+        store.save(TestSettings(uiScale = 2f))
+
+        // JSON has no NaN.
+        shouldThrow<SerializationException> { store.save(TestSettings(uiScale = Float.NaN)) }
+
+        store.get() shouldBe TestSettings(uiScale = 2f)
+    }
+
+    test("a first start that cannot write a settings file uses the default settings") {
+        val dir = newDir()
+        // No file can be created through this link, since the directory it points into does not exist.
+        dir.resolve(USER_SETTINGS_FILE).createSymbolicLinkPointingTo(dir.resolve("missing").resolve("file"))
+
+        capturingLogs(LogLevel.ERROR) { logs ->
+            TestSettingsStore(dir).get() shouldBe TestSettings()
+
+            logs.entries shouldHaveSize 1
+        }
     }
 
     // A crash cannot be staged, so this looks for its cause: a second name for the old file shows any write into it.

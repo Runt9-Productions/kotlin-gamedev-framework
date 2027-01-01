@@ -21,8 +21,16 @@ interface View : Disposable, Updatable {
         }
     }
 
+    /**
+     * Disposes the controller when the view leaves its stage, however it leaves.
+     *
+     * Call it only for a real change. libGDX also sets a null stage on an actor that has none, as when a view kept from
+     * an earlier build is moved out of its old parent, and disposing then undoes the [Controller.load] of the new build.
+     *
+     * Not every view is disposed this way. One that never reaches a stage is left to whoever loaded its controller, and a
+     * [DialogView] does not call this: [com.runt9.kgdf.ui.controller.DialogController.hide] disposes a dialog.
+     */
     fun stageChanged(stage: Stage?) {
-        // Ensures that when this actor is removed from the stage, regardless of how, dispose gets called
         if (stage == null) {
             controller.dispose()
         }
