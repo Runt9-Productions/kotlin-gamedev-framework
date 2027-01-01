@@ -3,6 +3,7 @@ package com.runt9.kgdf.settings
 import com.runt9.kgdf.game.GameConfig
 import com.runt9.kgdf.log.LogLevel
 import com.runt9.kgdf.testsupport.capturingLogs
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.datatest.withData
 import io.kotest.engine.spec.tempdir
@@ -13,12 +14,14 @@ import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import java.nio.file.Path
 import kotlin.io.path.createDirectory
+import kotlin.io.path.createFile
 import kotlin.io.path.createLinkPointingTo
 import kotlin.io.path.createSymbolicLinkPointingTo
 import kotlin.io.path.deleteExisting
@@ -112,6 +115,30 @@ class SettingsStoreTest : FunSpec({
         }
         dir.fileNames() shouldBe listOf(USER_SETTINGS_FILE)
     }
+
+    fun <R> withoutSearchPermission(dir: Path, block: () -> R): R {
+        dir.toFile().setExecutable(false)
+        try {
+            return block()
+        } finally {
+            dir.toFile().setExecutable(true)
+        }
+    }
+
+    // Not for root, who can search every folder, nor on Windows, where the permission cannot be taken away.
+    val searchPermissionHidesFiles = newDir().let { dir ->
+        val file = dir.resolve("file").createFile()
+        withoutSearchPermission(dir) { !file.exists() }
+    }
+    test("a file in a folder that cannot be searched is not taken for a first start, and the recovery settings are used")
+        .config(enabled = searchPermissionHidesFiles) {
+            val dir = newDir()
+            dir.resolve(USER_SETTINGS_FILE).writeText("{}")
+
+            capturingLogs {
+                withoutSearchPermission(dir) { TestSettingsStore(dir).get() } shouldBe recoverySettings
+            }
+        }
 
     test("a file that does not decode and cannot be copied is left alone and the recovery settings are used") {
         val dir = newDir()
@@ -211,12 +238,23 @@ class SettingsStoreTest : FunSpec({
         TestSettingsStore(dir).get() shouldBe TestSettings(uiScale = 3f, mainVolume = 0.5f)
     }
 
+    test("settings that cannot be encoded throw, and the settings from before stay current") {
+        val store = TestSettingsStore(newDir())
+        store.save(TestSettings(uiScale = 2f))
+
+        // JSON has no NaN.
+        shouldThrow<SerializationException> { store.save(TestSettings(uiScale = Float.NaN)) }
+
+        store.get() shouldBe TestSettings(uiScale = 2f)
+    }
+
     test("a first start that cannot write a settings file uses the default settings") {
-        val notADirectory = newDir().resolve("file")
-        notADirectory.writeText("")
+        val dir = newDir()
+        // No file can be created through this link, since the directory it points into does not exist.
+        dir.resolve(USER_SETTINGS_FILE).createSymbolicLinkPointingTo(dir.resolve("missing").resolve("file"))
 
         capturingLogs(LogLevel.ERROR) { logs ->
-            TestSettingsStore(notADirectory).get() shouldBe TestSettings()
+            TestSettingsStore(dir).get() shouldBe TestSettings()
 
             logs.entries shouldHaveSize 1
         }

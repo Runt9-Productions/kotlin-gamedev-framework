@@ -12,8 +12,8 @@ import java.io.IOException
 import java.nio.file.Files
 
 /**
- * @param recoverySettings used when there is a settings file that cannot be read or decoded. What the player had chosen
- * is unknown then, so anything they may have opted out of belongs off here.
+ * @param recoverySettings used when there is, or may be, a settings file that cannot be read or decoded. What the player
+ * had chosen is unknown then, so anything they may have opted out of belongs off here.
  */
 abstract class SettingsStore<T : PlayerSettings>(
     gameConfig: GameConfig,
@@ -34,7 +34,8 @@ abstract class SettingsStore<T : PlayerSettings>(
      * The first call reads the settings file, or writes one with the default settings if there is none.
      *
      * A file that does not decode is copied beside itself, then [recoverySettings] are saved over it if they can be. One
-     * that cannot be read or copied is left alone, and the next [save] overwrites it.
+     * that cannot be read or copied is left alone, and the next [save] overwrites it. One that cannot be looked for, as in a
+     * folder without search permission, counts as one that cannot be read.
      */
     fun get(): T {
         if (!::settings.isInitialized) {
@@ -45,7 +46,8 @@ abstract class SettingsStore<T : PlayerSettings>(
     }
 
     private fun load() {
-        if (!Files.exists(settingsFile)) {
+        // `!Files.exists` is also true for a file that cannot be looked for, and would start that player on the defaults.
+        if (Files.notExists(settingsFile)) {
             save(defaultSettings)
             return
         }
@@ -69,7 +71,7 @@ abstract class SettingsStore<T : PlayerSettings>(
                 cause = e,
                 whenReplaced = "overwritten with the recovery settings",
                 whenNotReplaced = "the recovery settings could not be saved"
-            ) { write(recoverySettings) }
+            ) { write(encode(recoverySettings)) }
             logger.error(e) { "Could not decode $settingsFile, using the recovery settings. $outcome" }
         }
     }
@@ -81,19 +83,24 @@ abstract class SettingsStore<T : PlayerSettings>(
      *
      * A file that could not be written is logged and does not throw. [get] returns the new [settings] either way, but the
      * next start does not see them unless a later save succeeds.
+     *
+     * Settings that cannot be encoded, such as a NaN, do throw, and [get] goes on returning the ones from before.
      */
     fun save(settings: T) {
+        // Encoded before they become the current settings, or every later save of a copy of them would throw too.
+        val content = encode(settings)
         this.settings = settings
         try {
-            write(settings)
+            write(content)
         } catch (e: GdxRuntimeException) {
             logger.error(e) { "Could not save $settingsFile. The new settings last until the game closes, unless a later save succeeds." }
         }
     }
 
+    private fun encode(settings: T) = json.encodeToString(serializer, settings).encodeToByteArray()
+
     /** @throws GdxRuntimeException if the file could not be written. */
-    private fun write(settings: T) {
-        val content = json.encodeToString(serializer, settings).encodeToByteArray()
+    private fun write(content: ByteArray) {
         replaceFile(settingsFile, content, forceToDisk = true, logger)
     }
 }
