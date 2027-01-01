@@ -11,7 +11,8 @@ abstract class TableView : VisTable(), View, KTable {
     }
 
     override fun setStage(stage: Stage?) {
+        val previousStage = getStage()
         super.setStage(stage)
-        stageChanged(stage)
+        if (stage != previousStage) stageChanged(stage)
     }
 }

@@ -35,8 +35,6 @@ abstract class SettingsStore<T : PlayerSettings>(
      *
      * A file that does not decode is copied beside itself, then [recoverySettings] are saved over it if they can be. One
      * that cannot be read or copied is left alone, and the next [save] overwrites it.
-     *
-     * @throws GdxRuntimeException if there is no settings file and one could not be written.
      */
     fun get(): T {
         if (!::settings.isInitialized) {
@@ -71,7 +69,7 @@ abstract class SettingsStore<T : PlayerSettings>(
                 cause = e,
                 whenReplaced = "overwritten with the recovery settings",
                 whenNotReplaced = "the recovery settings could not be saved"
-            ) { save(recoverySettings) }
+            ) { write(recoverySettings) }
             logger.error(e) { "Could not decode $settingsFile, using the recovery settings. $outcome" }
         }
     }
@@ -81,12 +79,21 @@ abstract class SettingsStore<T : PlayerSettings>(
      * when it is a symbolic link, or when a new file could not be opened beside it or moved over it. A crash or an error can
      * then leave part of a file.
      *
-     * @throws GdxRuntimeException if the file could not be written. [get] still returns the previous settings.
+     * A file that could not be written is logged and does not throw. [get] returns the new [settings] either way, but the
+     * next start does not see them unless a later save succeeds.
      */
     fun save(settings: T) {
+        this.settings = settings
+        try {
+            write(settings)
+        } catch (e: GdxRuntimeException) {
+            logger.error(e) { "Could not save $settingsFile. The new settings last until the game closes, unless a later save succeeds." }
+        }
+    }
+
+    /** @throws GdxRuntimeException if the file could not be written. */
+    private fun write(settings: T) {
         val content = json.encodeToString(serializer, settings).encodeToByteArray()
         replaceFile(settingsFile, content, forceToDisk = true, logger)
-
-        this.settings = settings
     }
 }

@@ -1,10 +1,8 @@
 package com.runt9.kgdf.settings
 
-import com.badlogic.gdx.utils.GdxRuntimeException
 import com.runt9.kgdf.game.GameConfig
 import com.runt9.kgdf.log.LogLevel
 import com.runt9.kgdf.testsupport.capturingLogs
-import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.core.spec.style.FunSpec
 import io.kotest.datatest.withData
 import io.kotest.engine.spec.tempdir
@@ -171,29 +169,57 @@ class SettingsStoreTest : FunSpec({
 
     // Linux's /dev/full opens as usual and fails every write the way a full disk does.
     val fullDevice = Path.of("/dev/full")
-    test("a save whose new file opens but cannot be written throws and leaves the old file alone").config(enabled = fullDevice.exists()) {
+    test("a save whose new file opens but cannot be written leaves the old file alone").config(enabled = fullDevice.exists()) {
         val dir = newDir()
         val file = dir.resolve(USER_SETTINGS_FILE)
         file.writeText("""{ "uiScale": 2.0 }""")
         dir.resolve(NEW_FILE).createSymbolicLinkPointingTo(fullDevice)
 
-        shouldThrow<GdxRuntimeException> { TestSettingsStore(dir).save(TestSettings(uiScale = 3f)) }
+        capturingLogs { TestSettingsStore(dir).save(TestSettings(uiScale = 3f)) }
 
         file.readText() shouldBe """{ "uiScale": 2.0 }"""
     }
 
-    test("a save that cannot write the file at all throws and keeps the current settings") {
+    test("recovery settings that do not fit on a full disk are reported as not saved").config(enabled = fullDevice.exists()) {
         val dir = newDir()
-        val file = dir.resolve(USER_SETTINGS_FILE)
-        file.writeText("""{ "uiScale": 2.0 }""")
+        dir.resolve(USER_SETTINGS_FILE).writeText("not json")
+        dir.resolve(NEW_FILE).createSymbolicLinkPointingTo(fullDevice)
+
+        capturingLogs(LogLevel.ERROR) { logs ->
+            TestSettingsStore(dir).get() shouldBe recoverySettings
+
+            logs.entries.single().message shouldContain "could not be saved"
+        }
+    }
+
+    test("settings that cannot be written are logged and kept for the session, and the next save writes its own") {
+        val dir = newDir()
+        // No file can be written over a directory.
+        val blocker = dir.resolve(USER_SETTINGS_FILE).createDirectory()
         val store = TestSettingsStore(dir)
-        store.get().uiScale shouldBe 2f
-        file.deleteExisting()
-        file.createDirectory()
 
-        shouldThrow<GdxRuntimeException> { store.save(TestSettings(uiScale = 3f)) }
+        capturingLogs(LogLevel.ERROR) { logs ->
+            store.save(TestSettings(uiScale = 3f))
 
-        store.get().uiScale shouldBe 2f
+            logs.entries shouldHaveSize 1
+        }
+        store.get().uiScale shouldBe 3f
+
+        blocker.deleteExisting()
+        store.save(store.get().copy(mainVolume = 0.5f))
+
+        TestSettingsStore(dir).get() shouldBe TestSettings(uiScale = 3f, mainVolume = 0.5f)
+    }
+
+    test("a first start that cannot write a settings file uses the default settings") {
+        val notADirectory = newDir().resolve("file")
+        notADirectory.writeText("")
+
+        capturingLogs(LogLevel.ERROR) { logs ->
+            TestSettingsStore(notADirectory).get() shouldBe TestSettings()
+
+            logs.entries shouldHaveSize 1
+        }
     }
 
     // A crash cannot be staged, so this looks for its cause: a second name for the old file shows any write into it.
